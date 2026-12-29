@@ -1,0 +1,43 @@
+name: Release
+
+# Pushing a tag like v0.9.9 to the public repo builds the signed APK and puts it on a DRAFT release.
+# Nobody else sees a draft: test its APK, then press "Publish release" on GitHub. Steps: RELEASING.md.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.repository == 'VST007/vst-bench'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the tag and the notes
+        run: |
+          version=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then echo "::error::The tag is $GITHUB_REF_NAME, but versionName is $version"; exit 1; fi
+          if [ ! -f "release-notes/$version.md" ]; then echo "::error::release-notes/$version.md is missing"; exit 1; fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Signed APK
+        env:
+          KEY: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE: ${{ runner.temp }}/release.p12
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+        run: bash ci/signed.sh
+      # Never a pre-release, also not for a beta: phones only find the release that GitHub calls the latest.
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$VERSION" in 0.*) beta=" beta" ;; *) beta="" ;; esac
+          { cat "release-notes/$VERSION.md"; printf '\n**SHA-256 of the APK**\n\n```text\n%s\n```\n' "$(cut -d' ' -f1 dist/*.sha256)"; } > "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag --title "VST Bench $VERSION$beta" --notes-file "$RUNNER_TEMP/notes.md"

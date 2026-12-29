@@ -1,0 +1,15 @@
+.gradle/
+build/
+.cxx/
+local.properties
+.idea/
+*.iml
+.DS_Store
+*.jks
+*.p12
+*.keystore
+!app/debug.keystore
+# Test results stay out of the repo
+vst-bench-results*
+# The pretend update, made by android.yml
+app/src/debug/assets/update/
