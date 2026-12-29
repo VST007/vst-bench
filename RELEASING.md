@@ -11,7 +11,7 @@ A repo that builds with it needs two secrets (Settings > Secrets and variables >
 ## Every release
 
 1. Raise `versionCode` and `versionName`, add `release-notes/<version>.md` (3 to 6 lines like `- **Title:** text`, they are also the app's What's new), and merge into `main` of the public repo.
-2. `git tag v0.9.9` and `git push origin v0.9.9` (from PowerShell). The **Release** workflow makes a draft with the signed APK, its checksum and `app.json`.
+2. `git tag v0.9.9` and `git push origin v0.9.9` (from PowerShell). The commit it points to must not say `[skip ci]`, or GitHub starts nothing. The **Release** workflow makes a draft with the signed APK, its checksum and `app.json`.
 3. Install the APK of the draft over the version before and test it.
 4. Press **Publish release**. Leave "Set as a pre-release" off and "Set as the latest release" on: phones read `app.json` from the latest release, so that is all it takes. No GitHub Pages.
 
