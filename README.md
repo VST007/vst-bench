@@ -87,7 +87,7 @@ Heat tests make the phone hot. The app stops a test at 50 °C battery temperatur
 
 ## How it is built
 
-VST Bench is designed, tested and maintained by VelianSpeaksTech. The code is written with Claude, an AI assistant. Every version is tested on real phones before release, and all the code is public, so anyone can check it.
+**Who makes this?** I'm VelianSpeaksTech, a tech reviewer on YouTube. I co-build this app with Claude, an AI assistant: we trade ideas, Claude writes the code, and I test it on my own phones, call out what needs fixing, and decide what ships. All the code is public, so anyone can check how the scores are made.
 
 Kotlin for the app, C++ for the tests, minSdk 33. Every answer of the CPU jobs and the picture of the 3D scene are checked, so a phone can't skip work.
 GitHub Actions runs the tests, builds the APK and uses the app on an emulated phone (`ci/smoke.py`). Making a release: [RELEASING.md](RELEASING.md).
