@@ -15,7 +15,7 @@ A free, open-source Android benchmark from the VelianSpeaksTech channel. It show
 
 No GitHub account needed.
 
-1. **Test.** Run a test. A heat test needs the full 20 minutes.
+1. **Test.** Run a test. A heat test needs the full 20 minutes, with the case off and the phone on a bare table.
 2. **Tap Send.** Open the result and tap "Send my result". You see every line first, and the result will be public.
 3. **See your phone in the app.** VST checks every result. Once it's approved, your phone appears in Compare under "From the community". The list updates by itself, usually within a day, with no new app version needed.
 
