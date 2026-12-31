@@ -17,7 +17,7 @@ No GitHub account needed.
 
 1. **Test.** Run a test. A heat test needs the full 20 minutes.
 2. **Tap Send.** Open the result and tap "Send my result". You see every line first, and the result will be public.
-3. **See your phone in the app.** VST checks every result. Once it's approved, your phone appears in Compare under "From the community".
+3. **See your phone in the app.** VST checks every result. Once it's approved, your phone appears in Compare under "From the community". The list updates by itself, usually within a day, with no new app version needed.
 
 <img src="docs/screenshots/send.jpg" width="30%" alt="The end of the send screen: the last lines of the result, an optional name and the button Send">
 
