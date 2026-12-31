@@ -72,7 +72,7 @@ Heat tests make the phone hot. The app stops a test at 50 °C battery temperatur
 - **Under the hood:** core speeds, heat warnings, battery used and the score per job.
 - **Phone info:** chip, memory, screen, battery and sensors.
 - **Share:** your score as a picture.
-- **Send my result:** in one tap, or with your own GitHub account. VST checks every result and decides what gets into the app. A result from one person shows as "not confirmed yet" until a second person gets about the same. [See all results and what was decided](https://github.com/VST007/vst-bench-phones/issues).
+- **Send my result:** in one tap, or with your own GitHub account. VST checks every result and decides what gets into the app. A result from one person shows as "not confirmed yet" until a second person gets about the same. [See all results and what was decided](https://github.com/VST007/vst-bench-phones/issues) and [what the labels mean](https://github.com/VST007/vst-bench-phones#what-the-labels-mean).
 
 ## What it can't tell you
 
