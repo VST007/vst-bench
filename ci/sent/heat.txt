@@ -1,0 +1,22 @@
+Phone: Samsung S26 Ultra (SM-S948B)
+Android: 16
+System version: BP4A.251205.006.S948BXXU1AZA1
+Security patch: 2026-12-01
+Chip: QTI SM8850
+Memory: 11.0 GB
+Test: CPU heat test, 20 minutes
+Peak: 1,084
+After 20 minutes: 559, keeps 52%
+Score per minute: 1084 1084 1084 1084 1084 1084 1084 1084 1084 1084 559 559 559 559 559 559 559 559 559 559
+Big cores: 4.6 → 2.3 GHz
+Small cores: 3.5 → 1.8 GHz
+Power mode: Normal (Standard)
+Battery saver: Off
+Battery at the start: 84%, 27.1 °C
+Battery at the end: 38.8 °C
+Heat warning from phone: None given
+Case: Off
+Place: On a table
+App: VST Bench 0.9.10, CPU test version 2
+App number: 7K4M-92QX
+Check code: EAC8-5DA1

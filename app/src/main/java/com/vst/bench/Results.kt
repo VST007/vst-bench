@@ -111,6 +111,7 @@ class ResultPage(
     private val activity: Activity, private val back: () -> Unit, private val share: (JSONObject) -> Unit,
     private val askMode: (JSONObject) -> Unit, private val settings: () -> Unit, private val delete: (JSONObject) -> Unit, private val compare: (JSONObject) -> Unit,
     private val send: (JSONObject) -> Unit, private val picture: (JSONObject) -> Unit,
+    private val again: () -> Unit, private val all: () -> List<JSONObject>, private val web: (String) -> Unit,
 ) {
     private val side = dp(24)
     private val body = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
@@ -166,7 +167,14 @@ class ResultPage(
         var top = 28
         fun button(label: String, main: Boolean = false, click: () -> Unit) { add(activity.pill(label, main, click), top = top, height = dp(60)); top = 12 }
         val problem = Send.problem(r)
-        if (problem == null) button("Send my result", main = true) { send(r) }
+        val sent = sentOn(r)
+        if (sent != null) {
+            val url = r.optString(SENT_URL)
+            add(activity.words(16f, weight = 600, text = sent + if (url.isEmpty()) " as a test" else ""), top = 28)
+            add(note(if (url.isEmpty()) "Nothing is public." else "VST checks every result."), top = 2)
+            top = 16
+            if (url.isNotEmpty()) button("See it on GitHub") { web(url) }
+        } else if (problem == null) button("Send my result", main = true) { send(r) }
         if (Picture.has(r)) {
             if (problem != null) { add(note(problem), top = top); top = 12 }
             button("Share a picture") { picture(r) }
@@ -238,7 +246,8 @@ class ResultPage(
         add(activity.heading("Under the hood", 21f), top = 32)
         for ((name, value) in hood.rows) row(name, value)
         if (hood.rows.any { it.first in CORE_GROUPS }) add(note("Core speed at the start → at the end, measured while the cores worked."), top = 8)
-        if (hood.rows.any { it.first == "Heat limit" }) add(note("Heat limit: at 1.00 Android starts to slow the phone down a lot."), top = 8)
+        hood.rows.firstOrNull { it.first == "Heat limit" }?.let { add(note(heatLimitNote(it.second)), top = 8) }
+        if (Score.isGpu(r.test())) add(note("Core speeds: only in the CPU tests."), top = 8)
         if (hood.jobs.isEmpty()) return
         fun line(a: String, b: String, c: String, head: Boolean) = add(LinearLayout(activity).apply {
             val size = if (head) 14f else 16f
@@ -251,10 +260,53 @@ class ResultPage(
 
     // ---- One screen for every kind of result ----
 
+    /** Above the scores of a CPU test: that a core was held back and what to check, and after such a run, how the next one went. */
+    private fun speedPanel(r: JSONObject) {
+        val slow = slow(r)
+        val change = slowBefore(r, all())?.let { difference(it, r) }
+        val light = slow == null && mode(r) == Mode.LIGHT
+        if (slow == null && change == null && !light) return
+        val panel = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = round(CARD, dp(18).toFloat())
+            setPadding(dp(16), dp(18), dp(16), dp(18))
+        }
+        fun put(v: View, top: Int = 0, height: Int = LinearLayout.LayoutParams.WRAP_CONTENT) = panel.addView(v, wide(height, top = dp(top)))
+        fun text(text: String, color: Int = TEXT) = activity.words(15f, color, text = text).apply { setLineSpacing(0f, 1.2f) }
+        put(activity.heading(change?.title ?: slow?.title ?: "Made in Light mode", 23f).apply { setTextColor(AMBER) })
+        change?.let { c ->
+            c.about?.let { put(text(it), top = 6) }
+            fun line(cells: List<String>, head: Boolean, top: Int) = put(LinearLayout(activity).apply {
+                fun cell(text: String, color: Int, weight: Int = 400) = context.words(if (head) 14f else 15f, color, weight, text)
+                fun share(part: Float) = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, part)
+                addView(cell(cells[0], GREY), share(1.3f))
+                addView(cell(cells[1], GREY), share(1f).apply { marginStart = dp(6) })
+                addView(LinearLayout(context).apply { // how much faster stands under the new number
+                    orientation = LinearLayout.VERTICAL
+                    addView(cell(cells[2], if (head) GREY else TEXT, if (head) 400 else 600))
+                    if (cells[3].isNotEmpty()) addView(cell(cells[3], AMBER, 600))
+                }, share(1.4f).apply { marginStart = dp(6) })
+            }, top)
+            line(listOf("", "Before", "Now", ""), true, 12)
+            for (row in c.rows) line(row, false, 8)
+        }
+        (slow?.about ?: if (light) lightIsSlower(brand(r)) else null)?.let { put(text(it), top = if (change != null) 14 else 6) }
+        for ((name, help) in slow?.checks ?: listOf()) {
+            put(activity.words(15f, weight = 600, text = name), top = 12)
+            put(text(help, GREY))
+        }
+        if (slow != null || light) {
+            put(activity.pill("Test again", main = true, click = again), top = 18, height = dp(56))
+            if (slow?.settings != false) put(activity.pill(settingsLabel(brand(r)), click = settings), top = 12, height = dp(52))
+        }
+        body.addView(panel, wide(side = dp(16), bottom = dp(26)))
+    }
+
     private fun cpu(r: JSONObject) {
         val one = r.getInt("one_core")
         val all = r.getInt("all_cores")
         val end = barEnd(maxOf(one, all))
+        speedPanel(r)
         fun score(label: String, score: Int, about: String) {
             add(activity.heading(label, 22f, 500))
             add(BigText(activity, 100, 700).apply { show(n(score)) }, top = 8)
@@ -263,13 +315,7 @@ class ResultPage(
         }
         score("One core", one, "One job at a time. Matters for opening apps and scrolling.")
         ranOn(r)?.split("\n")?.let { lines ->
-            val (held, ran) = lines.partition { it.startsWith("This phone held") }
-            add(activity.words(16f, weight = 600, text = ran.joinToString("\n")).apply { setLineSpacing(0f, 1.2f) }, top = 6)
-            for (line in held) add(note(line, AMBER), top = 2)
-            advice(r)?.let {
-                add(note(it.text), top = 6)
-                if (it.settings) add(activity.pill(settingsLabel(brand(r)), click = settings), top = 12, height = dp(52))
-            }
+            add(activity.words(16f, weight = 600, text = lines.joinToString("\n")).apply { setLineSpacing(0f, 1.2f) }, top = 6)
         }
         gap(28)
         val cores = r.optJSONObject("phone")?.optInt("cores") ?: 0

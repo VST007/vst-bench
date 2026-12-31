@@ -1,6 +1,6 @@
 # VST Bench
 
-[![Downloads](https://img.shields.io/github/downloads/VST007/vst-bench/total?label=downloads&color=F2B84B)](https://github.com/VST007/vst-bench/releases) [![Release](https://img.shields.io/github/v/release/VST007/vst-bench)](https://github.com/VST007/vst-bench/releases/latest)
+[![Downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FVST007%2Fvst-bench%2Fbadge%2Fdownloads.json)](https://github.com/VST007/vst-bench/releases) [![Release](https://img.shields.io/github/v/release/VST007/vst-bench)](https://github.com/VST007/vst-bench/releases/latest)
 
 A free, open-source Android benchmark from the VelianSpeaksTech channel. It shows how fast your phone is, and how much of that speed is left when it gets hot.
 
@@ -11,9 +11,23 @@ A free, open-source Android benchmark from the VelianSpeaksTech channel. It show
 <img src="docs/screenshots/hood.jpg" width="24%" alt="Under the hood: temperatures, core speeds, battery used and the score per job">
 </p>
 
+## Add your phone in one tap
+
+No GitHub account needed.
+
+1. **Test.** Run a test. A heat test needs the full 20 minutes.
+2. **Tap Send.** Open the result and tap "Send my result". You see every line first, and the result will be public.
+3. **See your phone in the app.** VST checks every result. Once it's approved, your phone appears in Compare under "From the community".
+
+<img src="docs/screenshots/send.jpg" width="30%" alt="The end of the send screen: the last lines of the result, an optional name and the button Send">
+
+Nothing is sent without your tap. It goes through a small helper that VST runs on Cloudflare to a public page on GitHub: [how sending works](PRIVACY.md#when-you-send-a-result).
+
+## About this version
+
 **This is a beta.** Tested on Samsung, Google Pixel, OPPO and Redmi phones. Others should work too, but may hide some details.
 
-**Private by design.** No ads, no accounts, no tracking. The app only goes online for new versions and the list of tested phones: [Privacy](PRIVACY.md).
+**Private by design.** No ads, no accounts, no tracking. The app goes online for new versions and the list of tested phones. A result is only sent when you tap Send: through a small helper on Cloudflare to a public page on GitHub. More: [Privacy](PRIVACY.md).
 
 ## Install
 
@@ -44,18 +58,21 @@ The app asks for the mode after every test and keeps normal and fastest results 
 
 ## For a fair result
 
+**Don't test right after installing.** Wait a few minutes, close all apps, turn on airplane mode, then test. Right after an install a phone still works in the background.
+
 Start with a cool phone, over 50% battery and no charger. Take off the case, lay it on a bare table and don't use it during the test.
 
 Heat tests make the phone hot. The app stops a test at 50 °C battery temperature, when Android reports an emergency heat level, or under 10% battery.
 
 ## What else is in it
 
-- **Compare:** your phone next to the phones tested by VST, in normal and fastest mode.
+- **Compare:** your phone next to the phones tested by VST and phones from the community, in normal and fastest mode.
+- **Slow result?** The app says how much of its speed your phone reached, what to check, and how much faster the next run was.
 - **Your runs:** compare your own results, for example before and after an update.
 - **Under the hood:** core speeds, heat warnings, battery used and the score per job.
 - **Phone info:** chip, memory, screen, battery and sensors.
 - **Share:** your score as a picture.
-- **Send my result:** through a public GitHub form (needs a free account). VST checks every result and decides what gets into the app.
+- **Send my result:** in one tap, or with your own GitHub account. VST checks every result and decides what gets into the app. A result from one person shows as "not confirmed yet" until a second person gets about the same.
 
 ## What it can't tell you
 

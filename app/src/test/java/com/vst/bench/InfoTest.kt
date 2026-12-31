@@ -36,4 +36,15 @@ class InfoTest {
         assertEquals(Info.HIDDEN, Info.cycles(-1))
         assertEquals("60, 120 Hz", Info.rates(listOf(120f, 60.000004f, 59.94f)))
     }
+
+    @Test fun samsungNames() {
+        fun name(model: String) = Info.phone("samsung", model, null)
+        assertEquals(listOf("Samsung S25", "Samsung A24", "Samsung S25 Ultra", "Samsung S26 Ultra", "Samsung Z Fold8", "Samsung S24+", "Samsung S23"), listOf("SM-S931B", "SM-A245F", "SM-S938B", "SM-S9480", "SM-F971U1", "SM-S926N", "SM-S911W").map(::name))
+        assertEquals(listOf("Samsung A16", "Samsung A16 5G"), listOf("SM-A165F", "SM-A166B").map(::name)) // other chips, so other scores
+        assertEquals(listOf("Samsung SM-S999X", "Samsung SC-51G", "Samsung SM-X910"), listOf("SM-S999X", "SC-51G", "SM-X910").map(::name))
+        assertEquals("OPPO CPH1", Info.phone("OPPO", "CPH1", null))
+    }
+
+    @Test fun storageAsOnTheBox() =
+        assertEquals(listOf("512 GB", "256 GB", "128 GB", "1 TB", "6 GB", "400 GB"), listOf(520, 256, 127, 1024, 6, 400).map { Info.storage(it * 1_000_000_000L) })
 }

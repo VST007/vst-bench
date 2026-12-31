@@ -1,0 +1,13 @@
+Phone: Samsung SM-A245F
+Android: 15
+Chip: Mediatek MT6789V/CD
+Memory: 3.6 GB
+Test: CPU test
+One core: 130
+All cores: 54
+Core speed, one core: 0.9 of 2.2 GHz (41%)
+Power mode: Light
+Battery at the start: 55%, 36.1 °C
+Heat warning from phone: None given
+App: VST Bench 0.9.9, CPU test version 2
+Check code: 4BD6-B2BD

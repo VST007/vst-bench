@@ -10,32 +10,72 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.URLDecoder
 
-class SendTest {
-    private val phone = """{"brand":"samsung","model":"SM-S948B","device":"secretdevice","chip":"QTI SM8850","cores":2,"max_mhz":[3500,4600],"android":"16","build":"secretbuild","patch":"2026-12-01"}"""
-    private fun heat(points: Double = 0.516, work: (Int, Int) -> Int = { mhz, i -> if (i < 60) mhz else (mhz * 0.5).toInt() }) = JSONObject()
-        .put("test", "heat").put("app", "0.9.8").put("jobs", Score.JOBS_VERSION).put("time", 1798489328000).put("ended", "complete").put(POWER_MODE, "normal").put("seconds_planned", 1200)
-        .put("peak", 1084).put("after", 559).put("keeps", 52).put("phone", JSONObject(phone)).put("before", JSONObject("""{"level":84,"battery_c":27.1,"charging":false,"thermal_status":0}"""))
-        .put("samples", JSONArray(List(120) { i -> JSONObject().put("t", 10 * i + 10).put("score", if (i < 60) 1084 else (1084 * points).toInt()).put("thermal_status", 0).put("work_mhz", JSONArray(listOf(work(3500, i), work(4600, i)))) }))
-    private val rows = Send.rows(heat(), "Samsung S26 Ultra", 11.0)
+private const val NUMBER = "7K4M-92QX"
 
-    /** The same text and the same check code are in ci/check_sent.py. */
+class SendTest {
+    private val phone = """{"brand":"samsung","model":"SM-S948B","device":"secretdevice","chip":"QTI SM8850","cores":2,"max_mhz":[3500,4600],"android":"16","build":"BP4A.251205.006.S948BXXU1AZA1","battery_saver":false,"patch":"2026-12-01"}"""
+    private fun heat(points: Double = 0.516, work: (Int, Int) -> Int = { mhz, i -> if (i < 60) mhz else (mhz * 0.5).toInt() }) = JSONObject()
+        .put("test", "heat").put("app", "0.9.10").put("jobs", Score.JOBS_VERSION).put("time", 1798489328000).put("ended", "complete").put(POWER_MODE, "normal").put("seconds_planned", 1200)
+        .put("peak", 1084).put("after", 559).put("keeps", 52).put(CASE, "off").put(PLACE, "table").put("after_test", JSONObject("""{"battery_c":38.8}""")).put("phone", JSONObject(phone)).put("before", JSONObject("""{"level":84,"battery_c":27.1,"charging":false,"thermal_status":0}"""))
+        .put("samples", JSONArray(List(120) { i -> JSONObject().put("t", 10 * i + 10).put("score", if (i < 60) 1084 else (1084 * points).toInt()).put("thermal_status", 0).put("work_mhz", JSONArray(listOf(work(3500, i), work(4600, i)))) }))
+    private val rows = Send.rows(heat(), "Samsung S26 Ultra", 11.0, NUMBER)
+
+    /** The same files are read by ci/check_sent.py and by the test of the helper. */
+    private fun same(file: String, rows: List<Pair<String, String>>) = assertEquals(java.io.File("../ci/sent/$file.txt").readText().trim(), Send.text(rows))
+
     @Test fun everythingThatIsSent() {
-        assertEquals(listOf("Phone: Samsung S26 Ultra (SM-S948B)", "Android: 16", "Chip: QTI SM8850", "Memory: 11.0 GB", "Test: CPU heat test, 20 minutes", "Peak: 1,084", "After 20 minutes: 559, keeps 52%",
-            "Big cores: 4.6 → 2.3 GHz", "Small cores: 3.5 → 1.8 GHz", "Power mode: Normal (Standard)", "Battery at the start: 84%, 27.1 °C", "Heat warning from phone: None given",
-            "App: VST Bench 0.9.8, CPU test version 2", "Check code: ${Send.code(rows.dropLast(1))}"), Send.text(rows).lines())
+        same("heat", rows)
         assertFalse(Send.text(rows).contains("secret") || Send.text(rows).contains("1798489328000"))
+        // The second run of the Galaxy S25 from GitHub (issue 3), as version 0.9.10 would send it.
+        val before = JSONObject("""{"level":49,"battery_c":32.4,"thermal_status":1}""")
+        val cpu = JSONObject().put("test", "cpu").put("app", "0.9.10").put("jobs", 2).put("ended", "complete").put(POWER_MODE, "normal").put("one_core", 975).put("all_cores", 946).put("before", before)
+            .put("after_test", JSONObject("""{"battery_c":33.0,"thermal_status":1}""")).put("phone", JSONObject(phone).put("model", "SM-S931B").put("chip", "QTI SM8750").put("android", "17").put("max_mhz", JSONArray(listOf(3500, 4470))))
+            .put("one_core_ran", JSONArray("""[{"job":"Math","cores":[{"core":1,"seen":100,"mhz":4470}]}]"""))
+        same("cpu", Send.rows(cpu, "Samsung S25", 10.9, NUMBER))
+        same("gpu", Send.rows(JSONObject().put("test", "gpu").put("app", "0.9.10").put("ended", "complete").put(POWER_MODE, "high").put("gpu", 1006).put("fps", 35.17).put("before", JSONObject("""{"level":86,"battery_c":29.5}"""))
+            .put("phone", JSONObject().put("brand", "Xiaomi").put("model", "26077PC53G").put("battery_saver", true)), "POCO F9 Ultra", 15.0, NUMBER))
     }
 
-    @Test fun theCheckCodeSeesAChangedNumber() {
-        assertEquals("DBC5-A38E", rows.last().second)
+    @Test fun theCheckCodeSeesAChangedNumber() =
         assertNotEquals(rows.last().second, Send.code(rows.dropLast(1).map { it.first to it.second.replace("1,084", "1,984") }))
+
+    @Test fun oneScoreForEveryMinute() {
+        val minutes = rows.first { it.first == "Score per minute" }.second.split(" ")
+        assertEquals(20, minutes.size)
+        assertEquals(listOf("1084", "559"), listOf(minutes.first(), minutes.last()))
+        // Samples that take a bit longer than 10 seconds: still 20 minutes, the last one with what is left.
+        val slowSamples = heat().also { r -> val s = r.getJSONArray("samples"); for (i in 0 until s.length()) s.getJSONObject(i).put("t", (10.05 * (i + 1)).toInt()) }
+        assertEquals(20, Send.rows(slowSamples, "X", 8.0, NUMBER).first { it.first == "Score per minute" }.second.split(" ").size)
+    }
+
+    @Test fun caseAndPlaceOnlyForHeatTests() {
+        assertFalse(Send.asksPlace(heat()))
+        assertTrue(Send.asksPlace(heat().put(PLACE, "")) && Send.asksPlace(heat().also { it.remove(CASE) }))
+        assertFalse(Send.asksPlace(JSONObject().put("test", "cpu")))
+        assertEquals("Case: On\nPlace: Somewhere else", Send.text(Send.rows(heat().put(CASE, "on").put(PLACE, "other"), "X", 8.0, NUMBER)).lines().filter { it.startsWith("Case") || it.startsWith("Place") }.joinToString("\n"))
+    }
+
+    @Test fun theAppNumberIsRandom() {
+        val many = List(200) { Send.newNumber() }
+        assertTrue(many.all { it.matches(Regex("[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}")) } && many.toSet().size == 200)
+    }
+
+    @Test fun whatTheHelperAnswers() {
+        val url = "https://github.com/VST007/vst-bench-phones/issues/12"
+        assertEquals(Send.Outcome(Send.End.SENT, url), Send.outcome(200, """{"ok":true,"url":"$url"}"""))
+        assertEquals(Send.Outcome(Send.End.SENT, ""), Send.outcome(200, """{"ok":true,"url":"https://example.org/"}"""))
+        assertEquals(listOf(Send.End.UNSURE, Send.End.UNSURE, Send.End.LIMIT, Send.End.REFUSED, Send.End.UNSURE),
+            listOf(200 to "<html>", 502 to "{}", 429 to "{}", 400 to "{}", 429 to "<html>").map { Send.outcome(it.first, it.second).end }) // a page of a hotel Wi-Fi isn't an answer
+        assertEquals("Sent on 31 Dec", sentOn(JSONObject().put(SENT, "1798718400000")))
+        assertNull(sentOn(heat()))
     }
 
     @Test fun theFormIsFilledIn() {
-        val url = Send.form(rows)
+        val url = Send.form(rows, "")
         assertTrue(url.startsWith("https://github.com/VST007/vst-bench-phones/issues/new?template=result.yml&title=Samsung%20S26%20Ultra%20%28SM-S948B%29%2C%20CPU%20heat%20test"))
         assertEquals(Send.text(rows), URLDecoder.decode(url.substringAfter("&result="), "UTF-8"))
         assertTrue(url.length < 4000)
+        assertTrue(Send.form(rows, "@Ana B").endsWith("&contact=%40Ana%20B"))
     }
 
     @Test fun noCoreSpeedsButTheReason() {
@@ -67,35 +107,11 @@ class SendTest {
 
     @Test fun cpuAndGpuResults() {
         val before = JSONObject("""{"level":80,"battery_c":25.0}""")
-        val cpu = JSONObject().put("test", "cpu").put("app", "0.9.8").put("jobs", 2).put("ended", "complete").put(POWER_MODE, "high").put("one_core", 1241).put("all_cores", 1127).put("before", before)
-        assertTrue(Send.text(Send.rows(cpu, "X", 8.0)).contains("One core: 1,241\nAll cores: 1,127\nCore speed, one core: Not measured\nPower mode: High performance"))
-        val gpu = JSONObject().put("test", "gpu").put("app", "0.9.8").put("ended", "complete").put(POWER_MODE, "normal").put("gpu", 1112).put("fps", 38.87).put("before", before)
-        assertTrue(Send.text(Send.rows(gpu, "X", 8.0)).contains("Score: 1,112\nFrames per second: 38.9\nPower mode: Normal"))
-        assertFalse(Send.text(Send.rows(gpu, "X", 8.0)).contains("CPU test version"))
-    }
-
-    // ---- The list of phones from other people ----
-
-    private val list = """{"format":1,"cpu_mark":"S25 Ultra, version 2","gpu_mark":"S25 Ultra","phones":[
-        {"name":"Samsung S24","maker":"samsung","model":"SM-S921B","normal":{"one":{"best":815,"low":800,"people":2},"all":{"best":700,"low":690,"people":1},"cpu_heat":{"peak":800,"after":480,"people":3}}},
-        {"name":"Nothing to show","maker":"x","normal":{"one":{"best":900,"low":900,"people":1}}},
-        {"name":"Wrong numbers","maker":"x","normal":{"one":{"best":800,"low":900,"people":2},"cpu_heat":{"peak":100,"after":200,"people":2}}}]}"""
-
-    @Test fun onlyScoresFromTwoPeople() {
-        val phones = Community.parse(list)!!
-        assertEquals(listOf("Samsung S24"), phones.map { it.name })
-        val e = phones[0]
-        assertEquals(By.COMMUNITY, e.by)
-        assertEquals(Speed(815, "2 people, 800 to 815"), e.normal.one)
-        assertNull(e.normal.all) // one person isn't enough
-        assertEquals(Kept(800, 480, 60), e.normal.cpuHeat)
-        assertEquals(815, Kind.ONE.speed(e, true)!!.best) // Standard is the fastest mode of a Samsung
-    }
-
-    @Test fun aBadListIsNeverUsed() {
-        for (bad in listOf("", "<html>", "{}", list.replace("\"format\":1", "\"format\":2"))) assertNull(Community.parse(bad))
-        assertTrue(Community.parse(list.replace("version 2", "version 3"))!!.isEmpty()) // CPU scores for another 1,000 mark
-        assertEquals(0, Community.parse("""{"format":1,"phones":[]}""")!!.size)
+        val cpu = JSONObject().put("test", "cpu").put("app", "0.9.10").put("jobs", 2).put("ended", "complete").put(POWER_MODE, "high").put("one_core", 1241).put("all_cores", 1127).put("before", before)
+        assertTrue(Send.text(Send.rows(cpu, "X", 8.0, NUMBER)).contains("One core: 1,241\nAll cores: 1,127\nCore speed, one core: Not measured\nPower mode: High performance"))
+        val gpu = JSONObject().put("test", "gpu").put("app", "0.9.10").put("ended", "complete").put(POWER_MODE, "normal").put("gpu", 1112).put("fps", 38.87).put("before", before)
+        assertTrue(Send.text(Send.rows(gpu, "X", 8.0, NUMBER)).contains("Score: 1,112\nFrames per second: 38.9\nPower mode: Normal"))
+        assertFalse(Send.text(Send.rows(gpu, "X", 8.0, NUMBER)).contains("CPU test version"))
     }
 
     @Test fun newestVersionFirst() =

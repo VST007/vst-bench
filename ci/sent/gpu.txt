@@ -1,0 +1,15 @@
+Phone: POCO F9 Ultra (26077PC53G)
+Android: Hidden by this phone
+System version: Hidden by this phone
+Security patch: Hidden by this phone
+Chip: Hidden by this phone
+Memory: 15.0 GB
+Test: GPU test
+Score: 1,006
+Frames per second: 35.2
+Power mode: High performance (Ultimate mode)
+Battery saver: On
+Battery at the start: 86%, 29.5 °C
+App: VST Bench 0.9.10
+App number: 7K4M-92QX
+Check code: 867F-D94E

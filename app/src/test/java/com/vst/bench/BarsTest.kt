@@ -32,6 +32,6 @@ class BarsTest {
         assertEquals("OPPO Find X10 Pro Max", Info.phone("OPPO", "CPH0000", "OPPO Find X10 Pro Max"))
         assertEquals("Redmi K100 Pro Max", Info.phone("Redmi", "0000", "REDMI K100 Pro Max"))
         assertEquals("Google Pixel 10 Pro", Info.phone("google", "Pixel 10 Pro", null))
-        assertEquals("Samsung SM-A566B", Info.phone("samsung", "SM-A566B", null))
+        assertEquals("Samsung SM-A999B", Info.phone("samsung", "SM-A999B", null))
     }
 }

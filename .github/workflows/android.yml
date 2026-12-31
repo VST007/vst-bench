@@ -58,6 +58,11 @@ jobs:
       - name: The CPU jobs give the right answers
         run: g++ -std=c++17 -O2 -ffp-contract=off -Wall -Wextra -pthread ci/native_test.cpp -o /tmp/native_test && /tmp/native_test
 
+      - name: The helper that sends results
+        run: |
+          node ci/helper_test.mjs
+          python3 -I ci/check_sent.py --test
+
       - name: The GPU scene draws the right picture
         run: |
           sudo apt-get update -q >/dev/null
@@ -88,7 +93,7 @@ jobs:
           jq -n --arg name "$version-updated" --arg apk "$apk" --arg sha "$sha" --argjson code "$((code + 1))" \
             --rawfile notes "release-notes/$version.md" \
             '{versionCode: $code, versionName: $name, apk: $apk, sha256: $sha, notes: $notes}' > "$update/app.json"
-          echo '{"format":1,"cpu_mark":"S25 Ultra, version 2","gpu_mark":"S25 Ultra","phones":[{"name":"Example phone","maker":"example","model":"EX-1","normal":{"one":{"best":815,"low":800,"people":2},"all":{"best":790,"low":772,"people":2}}}]}' > "$update/phones.json"
+          cp ci/example_phones.json "$update/phones.json"
           ./gradlew --no-daemon assembleDebug
           cp "$out" apk/updater.apk
           if unzip -l apk/normal.apk | grep "assets/update/app.apk"; then exit 1; fi

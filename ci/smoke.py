@@ -111,8 +111,11 @@ def start(label):
     tap("Start anyway")
 
 
+SEND_URL = "http://helper.invalid/test" # where the app sends a result: never the real helper
+
+
 def open_app():
-    sh(f"am start -W -n {PKG}/com.vst.bench.MainActivity --ei job_ms 500 --ei heat_seconds 40 --ei sample_ms 2000 --ei gpu_seconds 30 --ei gpu_width 320")
+    sh(f"am start -W -n {PKG}/com.vst.bench.MainActivity --ei job_ms 500 --ei heat_seconds 40 --ei sample_ms 2000 --ei gpu_seconds 30 --ei gpu_width 320 --es send_url {SEND_URL}")
 
 
 def to_bottom():
@@ -253,45 +256,187 @@ def share_picture(name, tap_first):
     time.sleep(1)
 
 
-# ---- New in 0.9.9: the length next to every test, why a short heat test can't be sent, and the first public About page ----
-if wanted("new"):
-    fresh()
-    real_size()
+# ---- New in 0.9.10: phones from the community, a slow result and the run after it, and sending without a GitHub account ----
+HELPER = "http://10.0.2.2:8787" # this computer, as the emulated phone sees it: the real code of the helper with a pretend GitHub
+
+
+def send_to(path):
+    global SEND_URL
+    SEND_URL = path if path.startswith("http") else HELPER + path
     open_app()
-    wait("the home screen", lambda: "How much speed does your phone keep" in screen(), 60)
-    tap("About", exact=True)
-    wait("the About page", lambda: "by VelianSpeaksTech" in screen(), 30)
-    page = everything("m1-about", 12)
-    has("the first public About page", page, "Version " + VERSION, "The first public beta", "Speed and heat", "Source code on GitHub")
-    if "Earlier versions" in page: fail("a new user reads about versions from before the beta")
-    sh("input keyevent 4")
-    short = {**heatnew, "time": 1766515000000, "seconds_planned": 300, "seconds": 300, "samples": [sample(i) for i in range(30)]}
-    put(RESULTS + (short,))
-    tab("Results")
-    picture("m2-list")
-    page = everything("m2-list", 8)
-    has("every test shows its length", page, 'text="CPU test 1 min"', 'text="GPU test 1 min"', 'text="CPU heat test 5 min"', 'text="CPU heat test 20 min"', 'text="GPU heat test 20 min"')
-    if "5 minutes" in page: fail("the date line still has the length")
-    print("SEEN the list:", " | ".join(dict.fromkeys(re.findall(r'text="([^"]+)"', page))))
-    tap("CPU heat test 5 min")
-    wait("a short heat test", on_result, 20)
-    picture("m3-short")
-    page = everything("m3-short", 7)
-    has("why it can't be sent", page, 'text="CPU heat test 5 min"', "kept after 5 minutes", "Only 20-minute heat tests can be sent. After 5 minutes the phone", "The 1-minute tests measure speed, not heat")
-    if 'text="Send my result"' in page: fail("a short heat test can be sent")
+
+
+if wanted("new"):
+    helper = subprocess.Popen(["node", "ci/helper_test.mjs", "--serve"], stdout=open("out/helper.txt", "w"), stderr=subprocess.STDOUT)
+    fresh(UPDATER)
+    real_size()
+    # The Galaxy S25 and A24 that people sent on 30 and 31 Dec 2026.
+    samsung = {"test": "cpu", "app": "0.9.10", "jobs": 2, "reference": "S25 Ultra, version 2", "ended": "complete", "one_core_rates": [1] * 4, "all_cores_rates": [1] * 4}
+    s25 = {"brand": "samsung", "model": "SM-S931B", "android": "17", "build": "BP4A.1.S931B", "patch": "2026-12-01", "chip": "QTI SM8750", "battery_saver": False, "cores": 8, "max_mhz": [3530] * 6 + [4470] * 2}
+    ran = lambda mhz, core: [{"job": "Math", "cores": [{"core": core, "seen": 100, "mhz": mhz}]}]
+    light = {**samsung, "time": 1767120000000, "power_mode": "light", "one_core": 824, "all_cores": 938, "phone": s25, "one_core_ran": ran(3530, 7), "before": {"level": 51, "battery_c": 30.0, "thermal_status": 0}, "after_test": {"battery_c": 31.0, "thermal_status": 0}}
+    standard = {**light, "time": 1767120360000, "power_mode": "normal", "one_core": 975, "all_cores": 946, "one_core_ran": ran(4470, 7), "before": {"level": 49, "battery_c": 32.4, "thermal_status": 1}}
+    a24 = {**samsung, "time": 1767160000000, "power_mode": "light", "one_core": 130, "all_cores": 54, "phone": {**s25, "model": "SM-A245F", "max_mhz": [2000] * 6 + [2200] * 2}, "one_core_ran": ran(900, 7), "before": {"level": 55, "battery_c": 36.1, "thermal_status": 0}}
+    put((heatnew, gpu, light, standard, a24))
+    wait("the update shows by itself", lambda: 'text="Later"' in screen(), 60)
+    time.sleep(3)
+    tap("Later", exact=True)
+    tab("Compare")
+    tap("One core", exact=True)
+    time.sleep(1)
+    page = everything("m1-community", 10)
+    numbers("the community, normal", page, "Samsung S25", "1 person, not confirmed yet. Core at 100% of its speed", "Light mode: 824, core at 79%. 1 person", "Samsung A24", "Light mode: 130, core at 41%. 1 person",
+            "POCO F9 Ultra", "High performance mode: 1,044, core at 98%. 1 person", "Example phone", "2 people, 800 to 815", "Grey: not confirmed yet", "Do you have one of these phones? Send your result!")
     to_bottom()
-    share_picture("m4-picture-short", ["Share a picture"])
+    picture("m1-community-end")
+    tap("Samsung A24", exact=True)
+    wait("a phone opens", lambda: "Much slower than Light mode explains" in screen(), 20)
+    picture("m2-a24")
+    if "Phone info" in screen(): fail("the bottom bar shows on an opened phone")
+    has("the A24", screen(), '"130"', '"54"', "0.9 of 2.2 GHz (41%)", "1 person, not confirmed yet. Not ranked.", "Normal mode, GPU, CPU heat, GPU heat")
+    sh("input keyevent 4")
+    wait("back on the list of phones", lambda: 'text="POCO F9 Ultra"' in screen(), 20)
+    tap("Samsung S25", exact=True)
+    wait("the S25 opens", lambda: "Normal (Standard)" in screen(), 20)
+    picture("m2-s25")
+    has("the S25", everything(swipes=3), '"975"', '"946"', "4.5 of 4.5 GHz (100%)", '"824"', '"938"', "3.5 of 4.5 GHz (79%)")
+    tap("Back", exact=True)
+    everything(swipes=3)
+    to_top()
+    tap("Fastest power mode")
+    time.sleep(1)
+    page = everything("m1-community-fastest", 10)
+    numbers("the community, fastest", page, '"1,044"', '"975"', "Ultimate mode", "Light mode: 824, core at 79%. 1 person", "Light mode: 130, core at 41%. 1 person")
+    if page.index('"POCO F9 Ultra"') > page.index('"Samsung S25"'): fail("the faster phone isn't first")
+    to_top()
+    tap("Two phones")
+    wait("two phones", lambda: "Tap a name" in screen(), 20)
+    sh("input keyevent 4")
+    time.sleep(1)
+
+    # A slow result, and the better run after it.
+    tab("Results")
+    tap("54", exact=True)
+    wait("the slow result", on_result, 20)
+    picture("m3-slow-a24")
+    has("what to check", everything(swipes=4), "Your phone ran at 41% of its speed", "0.9 of 2.2 GHz. That is much slower than Light mode explains. What to check:", "Choose Standard instead of Light", "It started warm (36.1", "Test again", "Open Settings", '"130"', '"54"')
     sh("input keyevent 4")
     wait("back on the list", on_list, 20)
+    tap("938", exact=True)
+    wait("a real Light result", on_result, 20)
+    picture("m3-light-s25")
+    page = everything(swipes=4)
+    has("Light mode", page, "Your phone ran at 79% of its speed", "Light mode is slower. Test in Standard mode for the ranking.")
+    if "What to check" in page: fail("more to check on a real Light result")
+    sh("input keyevent 4")
+    wait("back on the list", on_list, 20)
+    tap("946", exact=True)
+    wait("the better run", on_result, 20)
+    picture("m3-better-s25")
+    page = everything(swipes=4)
+    has("the difference", page, "Faster than last time", "Your phone now ran at 100% of its speed.", '"+18%"', '"about the same"', '"79%"', '"100%"', 'text="Light"', 'text="Standard"')
+    if "Test again" in page: fail("a good result asks to test again")
+
+    # Sending: this one to a pretend GitHub, so it looks like the real thing.
+    send_to("/send")
+    to_bottom()
+    tap("Send my result", exact=True)
+    wait("before it is sent", lambda: "Before you send" in screen(), 20)
+    picture("m4-send")
+    page = everything("m4-send", 7)
+    has("everything that is sent", page, "It will be public", "You don\u2019t need an account", "System version", "BP4A.1.S931B", "Security patch", "2026-12-01", "Battery saver", '"Off"', "Battery at the end", "31.0 \u00b0C", "App number", "Check code", "No serial number and no location.",
+        "helper on Cloudflare", "Nothing is sent before you tap", "This is a test build", "Send with my GitHub account")
+    if 'text="Case"' in page: fail("a CPU test asks about the case")
+    app_number = re.search(r'text="([2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4})"', page)
+    if not app_number: fail("no app number")
+    to_bottom()
+    tap("Your Telegram or YouTube name, optional", kind="content-desc")
+    time.sleep(2)
+    sh("input text ana_b")
+    time.sleep(1)
+    picture("m4-send-name")
+    page = screen()
+    if 'text="ana_b"' not in page or 'text="Send"' not in page: fail("the keyboard covers the name or Send")
+    sh("input keyevent 4") # closes the keyboard
+    time.sleep(1)
+    if 'text="ana_b"' not in screen(): fail("closing the keyboard closed the page")
+    tap("Send", exact=True)
+    wait("it was sent", lambda: "Sent. Thank you!" in screen(), 40)
+    picture("m5-sent")
+    has("what comes next", screen(), "VST checks it next", "See it on GitHub", "Done")
+    tap("Done", exact=True)
+    wait("back on the result", lambda: "Sent on " in screen(), 20)
+    page = everything(swipes=5)
+    to_bottom()
+    picture("m5-result")
+    if 'text="Send my result"' in page or "See it on GitHub" not in page: fail("a sent result can be sent again")
+    sent = [x for x in rows() if "sent_at" in x]
+    if [x["time"] for x in sent] != [standard["time"]] or not sent[0]["sent_url"].startswith("https://github.com/VST007/vst-bench-phones/issues/"): fail("not exactly one result is marked as sent")
+    log = open("out/helper.txt").read()
+    has("what the helper got", log, "POST /send 200", "public now: 1", "ana_b", app_number.group(1), "One core: 975")
+    sh("input keyevent 4")
+    wait("back on the list", on_list, 20)
+
+    # A heat test asks two things first. This one goes to the address of test builds.
+    send_to("/test")
+    tap("1,000 peak, 620 after")
+    wait("a heat result", on_result, 20)
+    to_bottom()
+    tap("Send my result", exact=True)
+    wait("the two questions", lambda: "Case on or off?" in screen(), 20)
+    tap("Off", exact=True)
+    time.sleep(1)
+    tap("Continue", exact=True)
+    time.sleep(1)
+    if "Case on or off?" not in screen(): fail("one answer was enough")
+    tap("On a table", exact=True)
+    time.sleep(1)
+    picture("m6-questions")
+    tap("Continue", exact=True)
+    wait("the page after the questions", lambda: "It will be public" in screen(), 20)
+    page = everything("m6-send-heat", 8)
+    has("a heat test", page, '"On a table"', '"Off"', "Score per minute", "Change case and place", "620, keeps 62%", "4.2 \u2192 2.6 GHz")
+    if [(x.get("case"), x.get("place")) for x in rows() if x["time"] == heatnew["time"]] != [("off", "table")]: fail("the answers weren't saved")
+    if "ana_b" not in page: fail("the name has to be typed again")
+    # What goes wrong says so, and nothing is marked as sent.
+    for path, title, text in (("/broken/send", "It didn\u2019t work", "may or may not have arrived"), ("http://helper.invalid/test", "No internet", "Nothing was sent"), ("/limit/send", "Enough for today", "Try again tomorrow")):
+        send_to(path)
+        tap("Send", exact=True)
+        wait(title, lambda: title in screen(), 60)
+        picture("m7-" + path.strip("/").replace("/", "-").replace(":", ""))
+        has(title, screen(), text)
+        if ("Send with my GitHub account" in screen()) == (title == "No internet"): fail("the wrong other way")
+        tap("OK" if "today" in title else "Close", exact=True)
+        time.sleep(1)
+    if sum("sent_at" in x for x in rows()) != 1: fail("a failed one is marked as sent")
+    # The same app number again, but it is a phone without a system version: the helper wants every line.
+    send_to("/test")
+    tap("Send", exact=True)
+    wait("a test isn't public", lambda: "Sent as a test" in screen() and "Nothing is public" in screen(), 40)
+    picture("m8-test")
+    tap("Done", exact=True)
+    if "| public now: 1 " not in open("out/helper.txt").read().splitlines()[-1]: fail("a test made something public")
+    wait("the result says it was a test", lambda: "as a test" in everything(swipes=8), 60)
+    sh("input keyevent 4")
+    wait("back on the list", on_list, 20)
+
+    # Test again: really starts a test, and it asks as always.
     to_top()
-    tap("Compare runs")
-    wait("select runs", lambda: "Select at least 2 runs" in screen(), 20)
-    has("the length when choosing runs", screen(), " min")
-    for x in ("53.5 frames", "48.7 frames"): tap(x)
-    tap("Compare 2 runs")
-    wait("side by side", lambda: "GPU test 1 min, " in screen(), 20)
-    picture("m5-runs")
-    print("ok: the new parts of 0.9.9")
+    tap("54", exact=True)
+    wait("the slow result again", on_result, 20)
+    tap("Test again", exact=True)
+    wait("warns as always", lambda: "Heat reading 0.90" in screen(), 20)
+    tap("Start anyway")
+    if finish("a new run", 5)["ended"] != "complete": fail("Test again gave no result")
+    picture("m9-after")
+    tab("Phone info")
+    has("storage as on the box", everything(swipes=2), " GB free")
+    to_top()
+    tap("Share phone info", kind="content-desc")
+    wait("phone info isn't a result", lambda: "This has no scores. To send a score, open it in Results." in screen(), 20)
+    tap("Cancel", exact=True)
+    helper.terminate()
+    print("ok: the new parts of 0.9.10")
 
 # ---- The About page, sharing a picture, and sending a result ----
 if wanted("saved"):
@@ -308,7 +453,7 @@ if wanted("saved"):
     if "Phone info" in screen(): fail("the bottom bar shows on the About page")
     page = everything("n2-about", 12)
     has("the About page", page, "Version " + VERSION, "Check for updates", "Check automatically", "Also gets new phones for Compare", " new in " + VERSION, "Send my result", "How it works",
-        "1,000 points = Samsung S25 Ultra", "use ray tracing", "Send your result", "free GitHub account", "From the community", "Privacy", "VelianSpeaksTech on YouTube", "VST chat on Telegram", "Report a problem on GitHub", "Licences")
+        "1,000 points = Samsung S25 Ultra", "use ray tracing", "Send your result", "need an account", "on Cloudflare", "not confirmed yet", "From the community", "Privacy", "VelianSpeaksTech on YouTube", "VST chat on Telegram", "Report a problem on GitHub", "Licences")
     # Android builds the screen again: the page must stay.
     created = lambda: len(re.findall("wm_on_create_called", adb("logcat", "-d", "-b", "events", check=False)))
     for language in ("de", "''"):
@@ -340,22 +485,29 @@ if wanted("saved"):
     picture("n5-buttons")
     has("the buttons of a result", screen(), "Send my result", "Share a picture", "Compare with other phones", "Delete this result")
     tap("Send my result", exact=True)
-    wait("before it is sent", lambda: "Before you send" in screen(), 20)
+    wait("the two questions", lambda: "Case on or off?" in screen(), 20)
+    tap("Off", exact=True)
+    time.sleep(1)
+    tap("On a table", exact=True)
+    time.sleep(1)
+    tap("Continue", exact=True)
+    wait("before it is sent", lambda: "It will be public" in screen(), 20)
     picture("n6-send")
     if on_result(): fail("the result behind the page can still be reached")
-    page = everything("n6-send", 6)
-    has("everything that is sent", page, "You need a free GitHub account", "It will be public", "VST decides what gets into the app", "Everything that is sent", "CPU heat test, 20 minutes", '"1,000"', "620, keeps 62%",
-        "4.2 → 2.6 GHz", "3.4 → 2.1 GHz", "2.6 → 1.6 GHz", "Power mode", "VST Bench 0.9.7, CPU test version 2", "Check code", "nothing else that identifies your phone", "Open the GitHub form", "Nothing is public until you submit the form", "No GitHub account?")
+    page = everything("n6-send", 8)
+    has("everything that is sent", page, "VST decides what gets into the app", "Everything that is sent", "CPU heat test, 20 minutes", '"1,000"', "620, keeps 62%",
+        "4.2 \u2192 2.6 GHz", "3.4 \u2192 2.1 GHz", "2.6 \u2192 1.6 GHz", "Power mode", "VST Bench 0.9.7, CPU test version 2", "Check code", "Send with my GitHub account")
     for x in (sh("getprop ro.serialno").strip(), sh("settings get secure android_id").strip()):
         if x and x in page: fail("something that identifies the phone is sent")
     if "No activ" in sh("cmd package query-activities --brief -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d https://github.com", False): fail("the emulated phone has no browser")
-    tap("Open the GitHub form", exact=True)
+    to_bottom() # the page is longer than tap() scrolls
+    tap("Send with my GitHub account", exact=True)
     wait("the form opens in a browser", browser, 40)
     time.sleep(5)
     picture("n7-browser")
     print("SEEN browser:", sh("dumpsys activity activities | grep -i -m1 resumed", False).strip()[:200])
     open_app()
-    wait("the page is still there", lambda: "Open the GitHub form" in screen(), 20)
+    wait("the page is still there", lambda: "Send with my GitHub account" in screen(), 20)
     sh("input keyevent 4")
     wait("back on the result, still at its end", lambda: "Delete this result" in screen(), 20)
     sh("input keyevent 4")
@@ -382,6 +534,35 @@ if wanted("saved"):
     wait("a stopped run", on_result, 20)
     page = everything()
     if "Send my result" in page or "Share a picture" in page: fail("a stopped run can be sent or shared as a picture")
+    sh("input keyevent 4")
+    wait("back on the list", on_list, 20)
+    # The length next to every test, and why a short heat test can't be sent.
+    short = {**heatnew, "time": 1766515000000, "seconds_planned": 300, "seconds": 300, "samples": [sample(i) for i in range(30)]}
+    put(RESULTS + (short,))
+    tab("Results")
+    picture("n10-list")
+    page = everything("n10-list", 8)
+    has("every test shows its length", page, 'text="CPU test 1 min"', 'text="GPU test 1 min"', 'text="CPU heat test 5 min"', 'text="CPU heat test 20 min"', 'text="GPU heat test 20 min"')
+    if "5 minutes" in page: fail("the date line still has the length")
+    print("SEEN the list:", " | ".join(dict.fromkeys(re.findall(r'text="([^"]+)"', page))))
+    tap("CPU heat test 5 min")
+    wait("a short heat test", on_result, 20)
+    picture("n11-short")
+    page = everything("n11-short", 7)
+    has("why it can't be sent", page, 'text="CPU heat test 5 min"', "kept after 5 minutes", "Only 20-minute heat tests can be sent. After 5 minutes the phone", "The 1-minute tests measure speed, not heat")
+    if 'text="Send my result"' in page: fail("a short heat test can be sent")
+    to_bottom()
+    share_picture("n12-picture-short", ["Share a picture"])
+    sh("input keyevent 4")
+    wait("back on the list", on_list, 20)
+    to_top()
+    tap("Compare runs")
+    wait("select runs", lambda: "Select at least 2 runs" in screen(), 20)
+    has("the length when choosing runs", screen(), " min")
+    for x in ("53.5 frames", "48.7 frames"): tap(x)
+    tap("Compare 2 runs")
+    wait("side by side", lambda: "GPU test 1 min, " in screen(), 20)
+    picture("n13-runs")
     print("ok: About, pictures and sending")
 
 # ---- Updating inside the app, with the APK that has a pretend update and an example phone inside ----
@@ -442,7 +623,7 @@ if wanted("update"):
     # A test APK has a pretend update inside. Its panel opens by itself, once.
     wait("the update shows by itself", lambda: re.search(r"Version [\d.]+-updated is here", screen()), 60)
     picture("0-update")
-    if "Send my result" not in screen() or "Your results stay" not in screen(): fail("the update doesn't say what is new")
+    if "Send your result" not in screen() or "Your results stay" not in screen(): fail("the update doesn't say what is new")
     # Android builds the screen again, here for another language. The panel must stay.
     created = lambda: len(re.findall("wm_on_create_called", adb("logcat", "-d", "-b", "events", check=False)))
     for language in ("de", "''"):
@@ -467,7 +648,7 @@ if wanted("update"):
     tab("Compare")
     tap("One core", exact=True)
     wait("the example phone from the community", lambda: "Example phone" in everything(swipes=8), 60)
-    has("community phones stay apart", everything(swipes=8), "Tested by VST", "From the community", "Sent by at least two people and checked by VST.", '"815"', "2 people, 800 to 815")
+    has("community phones stay apart", everything(swipes=8), "Tested by VST", "From the community", "Sent by other people and checked by VST.", '"815"', "2 people, 800 to 815")
     to_bottom()
     picture("0-community")
 
@@ -692,7 +873,7 @@ if wanted("saved"):
     look("9-stopped", "Stopped after", "Stopped after 17 min", "The app was closed", "No result", "Not a full result")
     look("9-gpu", "53.5 frames", "1,531", "= Samsung S25 Ultra", "38%, 24.0 °C")
     to_bottom() # the old CPU test is the last one
-    look("9-cpu", "All cores", '"707"', '"908"', "Made with the old CPU test", "held its core back", "may cause this", "High performance mode in Battery", "Open Battery settings", "2.9 of 4.6 GHz (63%)", "28.3 → 31.5")
+    look("9-cpu", "All cores", '"707"', '"908"', "Made with the old CPU test", "Your phone ran at 63% of its speed", "Test again", "High performance mode in Battery", "Open Battery settings", "2.9 of 4.6 GHz (63%)", "28.3 → 31.5")
 
 
     # Own runs side by side, names, and a power mode for an old result.

@@ -31,7 +31,7 @@ import java.util.Locale
 
 /** What this phone is made of. Leaves out everything that identifies one phone, like serial numbers. */
 @SuppressLint("SetTextI18n") // a test app, in English only
-class InfoPage(private val activity: Activity) {
+class InfoPage(private val activity: Activity, private val share: () -> Unit) {
     private val main = Handler(Looper.getMainLooper())
     private val gpu by lazy { runCatching { gpuName() }.getOrNull() }
 
@@ -51,9 +51,7 @@ class InfoPage(private val activity: Activity) {
             addView(LinearLayout(activity).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 addView(activity.words(15f, GREY, text = "Phone info"), part())
-                addView(activity.iconButton(R.drawable.ic_share, "Share as text") {
-                    activity.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, describe()), null))
-                }, LinearLayout.LayoutParams(dp(48), dp(48)))
+                addView(activity.iconButton(R.drawable.ic_share, "Share phone info", share), LinearLayout.LayoutParams(dp(48), dp(48)))
             }, wide().apply { setMargins(dp(24), 0, dp(14), 0) })
             addView(activity.heading(Phone.NAME, 20f, 700).apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_DIP, 50f)
@@ -127,8 +125,8 @@ class InfoPage(private val activity: Activity) {
 
     private fun all() = listOf(chip(), android(), screen(), battery(), temperatures(), sensors(), closed())
 
-    private fun describe(): String =
-        (listOf("${Phone.NAME}\n$MODEL") + all().map { p -> (listOf(p.title) + p.rows.map { (name, value) -> if (name.isEmpty()) value else "$name: $value" } + p.all).joinToString("\n") }).joinToString("\n\n")
+    fun describe(): String =
+        (listOf("${Phone.NAME}\n$MODEL\nPhone info only, no scores") + all().map { p -> (listOf(p.title) + p.rows.map { (name, value) -> if (name.isEmpty()) value else "$name: $value" } + p.all).joinToString("\n") }).joinToString("\n\n")
 
     /** One line. A phone that throws an error instead of an answer hides it too. */
     private fun line(name: String, value: () -> String?) = name to (runCatching(value).getOrNull() ?: Info.HIDDEN)
@@ -145,7 +143,7 @@ class InfoPage(private val activity: Activity) {
         },
         line("Storage") {
             val s = activity.getSystemService(StorageStatsManager::class.java)
-            "%.0f GB, %.0f GB free".format(Locale.US, s.getTotalBytes(StorageManager.UUID_DEFAULT) / 1e9, s.getFreeBytes(StorageManager.UUID_DEFAULT) / 1e9)
+            "${Info.storage(s.getTotalBytes(StorageManager.UUID_DEFAULT))}, %.0f GB free".format(Locale.US, s.getFreeBytes(StorageManager.UUID_DEFAULT) / 1e9)
         },
     ))
 

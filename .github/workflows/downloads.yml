@@ -1,0 +1,32 @@
+name: Download counter
+
+# The badge in the README. GitHub also counts app.json, which every installed app loads once a day, so this counts only the APKs of all versions.
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  count:
+    if: github.repository == 'VST007/vst-bench'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Count and save
+        run: |
+          count="$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[].assets[] | select(.name | endswith(".apk")) | .download_count' | awk '{ n += $1 } END { print n + 0 }')"
+          mkdir badge
+          cd badge
+          git init -q -b badge
+          jq -n --arg n "$count" '{schemaVersion: 1, label: "downloads", message: $n, color: "F2B84B"}' | tee downloads.json
+          git add downloads.json
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "$count downloads"
+          git push -qf "https://x-access-token:$GH_TOKEN@github.com/$GH_REPO" badge

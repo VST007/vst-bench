@@ -13,7 +13,8 @@ object Community {
     /** Always empty until VST approves a first phone. */
     var phones = listOf<Entry>(); private set
 
-    private const val PEOPLE = 2 // that many people have to agree, else a score doesn't show
+    /** Two people agree when their scores are at most this far apart. The same rule is in ci/check_sent.py. */
+    const val APART = 0.05
     private const val MOST = 200_000 // characters. The real list is far smaller
 
     private fun file(context: Context) = File(context.filesDir, "phones.json")
@@ -28,7 +29,11 @@ object Community {
         return true
     }
 
-    /** Null: not a list of phones. Leaves out every score with impossible numbers, from too few people or for another 1,000 mark. */
+    /**
+     * Null: not a list of phones. Leaves out every score with impossible numbers or for another 1,000 mark.
+     * "people" is how many agree. Version 0.9.9 shows a score only from 2 people on, so scores that don't agree have
+     * "people": 1 and say in "sent" how many there are.
+     */
     fun parse(text: String): List<Entry>? = runCatching {
         if (text.length > MOST) return null
         val all = JSONObject(text)
@@ -38,24 +43,33 @@ object Community {
         val list = all.getJSONArray("phones")
         (0 until list.length()).mapNotNull { list.optJSONObject(it) }.mapNotNull { p ->
             val name = p.optString("name").trim().take(40)
-            val e = Entry(name, By.COMMUNITY, brandOf(p.optString("maker"), p.optString("model")), scores(p.optJSONObject("normal"), cpu, gpu), scores(p.optJSONObject("high"), cpu, gpu))
-            e.takeIf { name.isNotEmpty() && Kind.entries.any { k -> k.has(e, false) || k.has(e, true) } }
+            fun of(mode: String) = scores(p.optJSONObject(mode), cpu, gpu)
+            val e = Entry(name, By.COMMUNITY, brandOf(p.optString("maker"), p.optString("model")), of("normal"), of("high"), of("light"))
+            e.takeIf { name.isNotEmpty() && Kind.entries.any { k -> Mode.entries.any { m -> k.has(e, m) } } }
         }
     }.getOrNull()
 
     private fun scores(o: JSONObject?, cpu: Boolean, gpu: Boolean): Scores {
-        fun part(name: String, on: Boolean) = o?.optJSONObject(name)?.takeIf { on && it.optInt("people") >= PEOPLE }
+        fun part(name: String, on: Boolean) = o?.optJSONObject(name)?.takeIf { on && it.optInt("people") >= 1 }
         fun n(v: Int) = "%,d".format(Locale.US, v)
+        fun people(it: JSONObject) = maxOf(it.getInt("people"), it.optInt("sent")).let { p -> if (p == 1) "1 person" else "$p people" }
         fun speed(name: String, on: Boolean) = part(name, on)?.let {
             val low = it.optInt("low")
             val best = it.optInt("best")
-            if (low !in 1..best || best > 20_000) null
-            else Speed(best, "${it.getInt("people")} people, " + if (low == best) "all ${n(best)}" else "${n(low)} to ${n(best)}")
+            if (low !in 1..best || best > 20_000) return@let null
+            val sure = it.getInt("people") >= 2 && best - low <= APART * low
+            val range = if (low == best) "all ${n(best)}" else if (sure) "${n(low)} to ${n(best)}" else "${n(low)} and ${n(best)}"
+            val who = people(it)
+            val core = it.optInt("core").takeIf { c -> c in 1..100 }
+            val ghz = it.optJSONArray("ghz")?.takeIf { g -> g.length() == 2 }?.let { g -> "%.1f of %.1f GHz".format(Locale.US, g.getDouble(0), g.getDouble(1)) }
+            Speed(best, if (sure) "$who, $range" else if (who == "1 person") "1 person, not confirmed yet" else "$who, $range. Not confirmed yet", core, ghz, sure)
         }
         fun kept(name: String, on: Boolean) = part(name, on)?.let {
             val peak = it.optInt("peak")
             val after = it.optInt("after")
-            if (after !in 1..peak || peak > 20_000) null else Kept(peak, after, Math.round(100f * after / peak))
+            val sure = it.getInt("people") >= 2
+            if (after !in 1..peak || peak > 20_000) null
+            else Kept(peak, after, Math.round(100f * after / peak), note = people(it) + if (sure) "" else ", not confirmed yet", confirmed = sure)
         }
         return Scores(speed("one", cpu), speed("all", cpu), speed("gpu", gpu), kept("cpu_heat", cpu), kept("gpu_heat", gpu))
     }

@@ -26,15 +26,27 @@ enum class Kind(val tab: String, val title: String, val test: String) {
 
     val heat get() = Score.isHeat(test)
     // [fastest]: the list of fastest modes, else the one of normal modes. A score from the other list is never filled in.
-    fun speed(e: Entry, fastest: Boolean) = e.scores(fastest).let { when (this) { ONE -> it.one; ALL -> it.all; GPU -> it.gpu; else -> null } }
-    fun kept(e: Entry, fastest: Boolean) = e.scores(fastest).let { when (this) { CPU_HEAT -> it.cpuHeat; GPU_HEAT -> it.gpuHeat; else -> null } }
+    private fun speed(s: Scores) = when (this) { ONE -> s.one; ALL -> s.all; GPU -> s.gpu; else -> null }
+    private fun kept(s: Scores) = when (this) { CPU_HEAT -> s.cpuHeat; GPU_HEAT -> s.gpuHeat; else -> null }
+    fun speed(e: Entry, fastest: Boolean) = speed(e.scores(fastest))
+    fun kept(e: Entry, fastest: Boolean) = kept(e.scores(fastest))
+    fun speed(e: Entry, mode: Mode) = speed(e.scores(mode))
+    fun kept(e: Entry, mode: Mode) = kept(e.scores(mode))
+    fun has(e: Entry, mode: Mode) = speed(e, mode) != null || kept(e, mode) != null
     fun has(e: Entry, fastest: Boolean) = speed(e, fastest) != null || kept(e, fastest) != null
     /** Has a result in any mode. */
-    fun hasAny(e: Entry) = has(e, false) || has(e, true) || this in e.lightText || this in e.highText || this in e.unsure
+    fun hasAny(e: Entry) = has(e, false) || has(e, true) || has(e, Mode.LIGHT) || this in e.lightText || this in e.highText || this in e.unsure
 
     /** The lines under a normal score: the other power modes, each on its own. */
-    fun others(e: Entry, fastest: Boolean) =
-        if (fastest) listOf() else listOfNotNull(e.lightText[this]?.let { "Light mode: $it" }, e.highText[this]?.let { "High performance mode: $it" })
+    fun others(e: Entry, fastest: Boolean): List<String> =
+        // Everything that VST approved shows in both lists, so no phone looks empty.
+        if (e.by == By.COMMUNITY) (listOf(Mode.LIGHT, Mode.NORMAL, Mode.HIGH) - if (fastest) e.brand.fastest else Mode.NORMAL).mapNotNull { m ->
+            val s = speed(e, m)
+            val h = kept(e, m)
+            val text = if (s != null) n(s.best) + (s.core?.takeIf { this == ONE }?.let { ", core at $it%" } ?: "") + ". ${s.note.substringBefore(',')}"
+                else if (h != null) "${h.keeps}%, ${n(h.peak)} peak, ${n(h.after!!)} after. ${h.note!!.substringBefore(',')}" else null
+            text?.let { "${m.label} mode: $it" }
+        } else if (fastest) listOf() else listOfNotNull(e.lightText[this]?.let { "Light mode: $it" }, e.highText[this]?.let { "High performance mode: $it" })
 
     companion object { fun of(test: String) = entries.first { it.test == test } }
 }
@@ -99,9 +111,12 @@ fun modeNote(you: Entry, kind: Kind, fastest: Boolean) = listOfNotNull(
     OLD_CPU_NOTE.takeIf { you.oldCpu && !Score.isGpu(kind.test) },
 ).joinToString("\n")
 
-/** Best first, then a phone without a full heat run, then those that weren't tested in this mode. */
+/** Is this score confirmed? Null: there is none in this mode. */
+fun confirmed(e: Entry, kind: Kind, fastest: Boolean) = kind.speed(e, fastest)?.confirmed ?: kind.kept(e, fastest)?.confirmed
+
+/** Confirmed scores first, best first. Then a phone without a full heat run, those not confirmed yet, and those that weren't tested in this mode. */
 fun ranked(phones: List<Entry>, kind: Kind, fastest: Boolean) =
-    phones.sortedByDescending { kind.speed(it, fastest)?.best ?: kind.kept(it, fastest)?.let { k -> k.keeps ?: -1 } ?: -2 }
+    phones.sortedWith(compareByDescending<Entry> { when (confirmed(it, kind, fastest)) { true -> 2; false -> 1; null -> 0 } }.thenByDescending { kind.speed(it, fastest)?.best ?: kind.kept(it, fastest)?.let { k -> k.keeps ?: -1 } ?: -2 })
 
 /** Which of two phones is clearly better: 0, 1 or null. Differences this small also happen between two runs of one phone. */
 fun better(a: Entry, b: Entry, kind: Kind, fastest: Boolean): Int? {
@@ -158,7 +173,7 @@ private fun modeChoice(activity: Activity, pick: (Boolean) -> Unit) =
 
 /** This phone's own results next to the tested phones. */
 @SuppressLint("SetTextI18n") // a test app, in English only
-class ComparePage(private val activity: Activity, private val two: () -> Unit) {
+class ComparePage(private val activity: Activity, private val two: () -> Unit, private val phone: (Entry) -> Unit) {
     private val side = activity.dp(24)
     private val caption = activity.words(15f, GREY).apply { setLineSpacing(0f, 1.2f) }
     private val rows = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
@@ -212,8 +227,9 @@ class ComparePage(private val activity: Activity, private val two: () -> Unit) {
         rows.addView(row(you, end), wide(top = activity.dp(12)))
         for ((by, phones) in Phones.all.groupBy { it.by }) {
             rows.addView(activity.heading(by.title, 21f), wide(top = activity.dp(30)))
-            if (by == By.COMMUNITY) rows.addView(activity.words(15f, GREY, text = "Sent by at least two people and checked by VST.").apply { setLineSpacing(0f, 1.2f) }, wide(top = activity.dp(4)))
+            if (by == By.COMMUNITY) rows.addView(activity.words(15f, GREY, text = "Sent by other people and checked by VST. Grey: not confirmed yet. A score is confirmed when two people get about the same.").apply { setLineSpacing(0f, 1.2f) }, wide(top = activity.dp(4)))
             for (e in ranked(phones, k, fastest)) rows.addView(row(e, end), wide(top = activity.dp(14)))
+            if (by == By.COMMUNITY) rows.addView(activity.words(16f, weight = 600, text = "Do you have one of these phones? Send your result!"), wide(top = activity.dp(20)))
         }
         rows.addView(activity.words(15f, GREY, text = modeNote(you, k, fastest)).apply { setLineSpacing(0f, 1.2f) }, wide(top = activity.dp(24)))
     }
@@ -223,28 +239,34 @@ class ComparePage(private val activity: Activity, private val two: () -> Unit) {
         val kept = kind.kept(e, fastest)
         val value = speed?.let { n(it.best) } ?: kept?.let { k -> k.keeps?.let { "$it%" } ?: "Stopped" } ?: "–"
         val about = when {
-            speed != null -> speed.note
-            kept != null -> peakAndAfter(kept, ", ")
+            speed != null -> speed.note + (speed.core?.takeIf { kind == Kind.ONE && e.by == By.COMMUNITY }?.let { ". Core at $it% of its speed" } ?: "")
+            kept != null -> peakAndAfter(kept, ", ") + (kept.note?.let { ". $it" } ?: "")
             e.by != By.YOU || kind.hasAny(e) -> NOT_TESTED
             else -> "No result yet. Run the ${if (Score.isGpu(kind.test)) "GPU" else "CPU"} ${if (kind.heat) "heat test for 20 minutes" else "test"} to see your phone here."
         } + (e.about?.let { ". $it" } ?: "")
         val name = fastestName(e.brand).takeIf { fastest && kind.has(e, true) }
         return LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
+            val sure = confirmed(e, kind, fastest) != false
             if (e.by == By.YOU) addView(activity.words(14f, AMBER, 500, By.YOU.title))
+            if (e.by == By.COMMUNITY) { background = touch(null); contentDescription = null; asButton { phone(e) } }
             addView(LinearLayout(activity).apply {
                 gravity = Gravity.BOTTOM
                 isBaselineAligned = false
-                addView(activity.words(16f, weight = 600, text = e.name), part().apply { marginEnd = dp(8) })
+                addView(LinearLayout(activity).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(activity.words(16f, weight = 600, text = e.name), LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                    if (e.by == By.COMMUNITY) addView(activity.icon(R.drawable.ic_next, AMBER), LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginStart = dp(4) })
+                }, part().apply { marginEnd = dp(8) })
                 addView(activity.heading(value, 20f, 700).apply {
                     setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 30f)
                     includeFontPadding = false
                     maxLines = 1
-                    if (value == "–") setTextColor(GREY)
+                    if (value == "–" || !sure) setTextColor(GREY)
                 })
             })
             if (speed != null || kept != null) addView(CompareBar(activity).apply {
-                if (speed != null) show(speed.best, speed.best, end) else show(kept!!.peak, kept.after, end)
+                if (speed != null) show(speed.best, speed.best, end, !sure) else show(kept!!.peak, kept.after, end, !sure)
             }, wide(dp(16), top = dp(6), bottom = dp(6)))
             addView(activity.words(14f, GREY, text = about).apply { setLineSpacing(0f, 1.1f) })
             for (line in listOfNotNull(name) + kind.others(e, fastest)) addView(activity.words(14f, AMBER, text = line))
@@ -253,22 +275,23 @@ class ComparePage(private val activity: Activity, private val two: () -> Unit) {
     }
 }
 
-/** The peak as a dark bar, and what is left of it on top. Grey when the run was cut off. */
+/** The peak as a dark bar, and what is left of it on top. Grey when the run was cut off, or when the score isn't confirmed. */
 class CompareBar(context: Context) : View(context) {
     private val paint = Paint()
     private var peak = 0
     private var rest: Int? = null
     private var end = 1
+    private var grey = false
 
-    fun show(peak: Int, rest: Int?, end: Int) { this.peak = peak; this.rest = rest; this.end = end; invalidate() }
+    fun show(peak: Int, rest: Int?, end: Int, grey: Boolean = false) { this.grey = grey; this.peak = peak; this.rest = rest; this.end = end; invalidate() }
 
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat()
         paint.shader = null
-        paint.color = if (rest == null) OUTLINE else 0xFF3A2028.toInt()
+        paint.color = if (rest == null) OUTLINE else if (grey) CARD else 0xFF3A2028.toInt()
         canvas.drawRect(0f, 0f, w * peak / end, height.toFloat(), paint)
-        paint.color = -1
-        paint.shader = LinearGradient(0f, 0f, w, 0f, THERMAL, THERMAL_AT, Shader.TileMode.CLAMP)
+        paint.color = if (grey) 0xFF6B717C.toInt() else -1
+        if (!grey) paint.shader = LinearGradient(0f, 0f, w, 0f, THERMAL, THERMAL_AT, Shader.TileMode.CLAMP)
         canvas.drawRect(0f, 0f, w * (rest ?: 0) / end, height.toFloat(), paint)
     }
 }
@@ -373,7 +396,7 @@ class VersusPage(private val activity: Activity, private val back: () -> Unit, p
             maxLines = 1
             setTextColor(if (best) AMBER else if (value == "–") GREY else TEXT)
         })
-        val about = speed?.note ?: kept?.let { peakAndAfter(it, "\n") } ?: if (e.by != By.YOU || k.hasAny(e)) NOT_TESTED else "No result yet"
+        val about = speed?.note ?: kept?.let { h -> peakAndAfter(h, "\n") + (h.note?.let { "\n$it" } ?: "") } ?: if (e.by != By.YOU || k.hasAny(e)) NOT_TESTED else "No result yet"
         addView(activity.words(14f, GREY, text = about), wide(top = dp(4)))
         for (line in k.others(e, fastest)) addView(activity.words(14f, GREY, text = line), wide(top = dp(4)))
     }
@@ -387,7 +410,7 @@ class VersusPage(private val activity: Activity, private val back: () -> Unit, p
     private fun share(a: Entry, b: Entry) {
         fun main(e: Entry, k: Kind) = k.speed(e, fastest)?.let { n(it.best) }
             ?: k.kept(e, fastest)?.let { h -> (h.keeps?.let { "$it% (" } ?: "Stopped (") + peakAndAfter(h, ", ") + ")" } ?: "not tested in this mode"
-        fun say(e: Entry, k: Kind) = main(e, k) + k.others(e, fastest).joinToString("") { " ($it)" }
+        fun say(e: Entry, k: Kind) = main(e, k) + (if (confirmed(e, k, fastest) == false) " (not confirmed yet)" else "") + k.others(e, fastest).joinToString("") { " ($it)" }
         val text = (listOf("VST Bench: ${label(a)} / ${label(b)}") + Kind.entries.map { "${it.title}: ${say(a, it)} / ${say(b, it)}" } +
             listOf(if (fastest) "Fastest power mode: " + listOf(a, b).joinToString(" / ") { fastestName(it.brand) } + "." else "Normal power mode, unless it says another one.") + listOf(a, b).mapNotNull { e -> e.about?.let { "${e.name}: $it." } } + "1,000 points = ${mark(Kind.ALL)}.").joinToString("\n")
         activity.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))

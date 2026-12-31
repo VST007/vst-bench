@@ -81,14 +81,14 @@ class RescoreTest {
 
     @Test fun theCoreIsNamedAndNeverGuessed() {
         assertEquals("Ran on: big core, 4.5 GHz", ran(Triple(7, 999, 4473), Triple(1, 1, 0)))
-        assertEquals("Ran on: big core, 3.0 GHz\nThis phone held its core back: 3.0 of 4.5 GHz. The power mode, heat or the battery level may cause this.", ran(Triple(7, 250, 3000)))
+        assertEquals("Ran on: big core, 3.0 GHz", ran(Triple(7, 250, 3000)))
         assertEquals("Ran on: big core, up to 4.5 GHz", ran(Triple(7, 250, 0)))
         assertEquals("Ran on: moved between big cores, 4.5 GHz", ran(Triple(6, 100, 4473), Triple(7, 100, 4473)))
         assertEquals("Ran on: moved between cores\n75% big core, 4.5 GHz\n25% smaller core, 3.5 GHz", ran(Triple(6, 150, 4473), Triple(2, 50, 3532)))
         // The S26 Ultra at 4.6 of 4.7 GHz isn't held back. The Redmi and the OPPO on 27 Dec 2026 were.
         assertEquals("Ran on: big core, 4.6 GHz", ran(Triple(7, 250, 4600), top = "3628,3628,3628,3628,3628,3628,4742,4742"))
-        assertEquals("Ran on: moved between big cores, 2.9 GHz\nThis phone held its core back: 2.9 of 4.6 GHz. The power mode, heat or the battery level may cause this.", ran(Triple(6, 100, 2880), Triple(7, 100, 2880), top = "3628,3628,3628,3628,3628,3628,4608,4608"))
-        assertEquals("Ran on: big core, 1.9 GHz\nThis phone held its core back: 1.9 of 4.6 GHz. The power mode, heat or the battery level may cause this.", ran(Triple(7, 250, 1850), top = "3101,3101,3101,4351,4351,4351,4551,4551"))
+        assertEquals("Ran on: moved between big cores, 2.9 GHz", ran(Triple(6, 100, 2880), Triple(7, 100, 2880), top = "3628,3628,3628,3628,3628,3628,4608,4608"))
+        assertEquals("Ran on: big core, 1.9 GHz", ran(Triple(7, 250, 1850), top = "3101,3101,3101,4351,4351,4351,4551,4551"))
         assertEquals("Ran on: middle core, 3.0 GHz", ran(Triple(1, 9, 3000), top = "2000,3000,4000"))
         assertEquals("Ran on: core 1, 3.0 GHz", ran(Triple(1, 9, 3000), top = "0,0"))
         assertEquals("Ran on: core 1, speed hidden by this phone", ran(Triple(1, 9, 0), top = "0,0"))

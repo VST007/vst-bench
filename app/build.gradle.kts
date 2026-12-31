@@ -11,11 +11,12 @@ android {
         applicationId = "com.vst.bench"
         minSdk = 33
         targetSdk = 36
-        versionCode = 25
+        versionCode = 27
         // The pretend update inside a test build, one version higher (-PtestUpdate, see android.yml). So the next version needs versionCode + 2.
         if (project.hasProperty("testUpdate")) versionCode = versionCode!! + 1
-        versionName = "0.9.9"
+        versionName = "0.9.10"
         manifestPlaceholders["label"] = "VST Bench"
+        manifestPlaceholders["cleartext"] = "false"
         // Where a release looks for a newer version: a file on the newest published release (release.yml).
         buildConfigField("String", "UPDATE_URL", "\"https://github.com/VST007/vst-bench/releases/latest/download/app.json\"")
 
@@ -24,6 +25,9 @@ android {
 
         // The list of phones that other people tested. A release reads it from their own repo.
         buildConfigField("String", "PHONES_URL", "\"https://raw.githubusercontent.com/VST007/vst-bench-phones/main/phones.json\"")
+
+        // VST's helper on Cloudflare, which puts a sent result on GitHub (helper/worker.js). See gradle.properties.
+        buildConfigField("String", "SEND_URL", "\"${property("helper")}/send\"")
 
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") } // x86_64 is only for the emulator
         externalNativeBuild {
@@ -62,9 +66,12 @@ android {
             // A separate app, "VST Bench Test", so test and real versions install side by side.
             applicationIdSuffix = ".debug"
             manifestPlaceholders["label"] = "VST Bench Test"
-            // A test build only knows what android.yml puts inside it, so it never uses the internet.
+            manifestPlaceholders["cleartext"] = "true" // only for the copy of the helper next to the emulated phone (ci/smoke.py)
+            // A test build only knows what android.yml puts inside it, so it only uses the internet to send a result.
             buildConfigField("String", "UPDATE_URL", "\"asset:update/app.json\"")
             buildConfigField("String", "PHONES_URL", "\"asset:update/phones.json\"")
+            // The helper checks everything as always, but never makes a result from a test build public.
+            buildConfigField("String", "SEND_URL", "\"${property("helper")}/test\"")
             if (project.hasProperty("testUpdate")) versionNameSuffix = "-updated"
         }
     }

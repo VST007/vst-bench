@@ -57,30 +57,101 @@ fun fastestName(brand: Brand) = when (brand) {
 
 /** A guess from the measured core speed. Only a hint next to the question, never saved by itself. */
 fun suggest(r: JSONObject): Mode? {
-    val held = coreSpeed(r)?.held ?: return null
+    val speed = coreSpeed(r) ?: return null
+    val held = speed.held
+    if (held && saver(r)) return null
     return when (brand(r)) {
-        Brand.SAMSUNG -> if (held) Mode.LIGHT else Mode.NORMAL
+        // Battery saver, or a core far slower than Light mode explains, says nothing about the mode.
+        Brand.SAMSUNG -> if (!held) Mode.NORMAL else Mode.LIGHT.takeIf { percent(speed) >= LIGHT_EXPLAINS }
         Brand.OPPO, Brand.XIAOMI -> if (held) Mode.NORMAL else Mode.HIGH
         else -> null
     }
 }
 
-/** How to get the highest score after a run with a held back core. [settings]: a power mode can help, so show the button. */
-data class Advice(val text: String, val settings: Boolean)
+/**
+ * Light mode alone doesn't bring the core under this share of its top speed, in %. We know two phones: a Galaxy S25 at 79%, where
+ * only Light mode was on, and a Galaxy A24 at 41%, where something else must have helped.
+ */
+const val LIGHT_EXPLAINS = 60
 
-fun advice(r: JSONObject): Advice? {
-    if (coreSpeed(r)?.held != true) return null
+/** What to do about a slow run. [percent]: of the top speed of its core. [checks]: what may have caused it, and what helps. [settings]: a setting can help. */
+class Slow(val percent: Int, val about: String, val checks: List<Pair<String, String>>, val settings: Boolean) {
+    val title get() = "Your phone ran at $percent% of its speed"
+}
+
+private fun saver(r: JSONObject) = r.optJSONObject("phone")?.optBoolean("battery_saver") == true
+private fun percent(s: CoreSpeed) = (100 * s.real / s.most).roundToInt().coerceAtMost(if (s.held) 79 else 100)
+
+fun lightIsSlower(brand: Brand) = "Light mode is slower. Test in ${nameOnPhone(brand, Mode.NORMAL) ?: "Normal"} mode for the ranking."
+
+/** Null: the core of the CPU test wasn't held back, or the phone hides its speed. Only names what fits this run, and heat only when the phone was warm. */
+fun slow(r: JSONObject): Slow? {
+    val speed = coreSpeed(r)?.takeIf { it.held } ?: return null
+    val percent = percent(speed)
     val brand = brand(r)
     val mode = mode(r)
-    if (brand == Brand.PIXEL) return Advice("Let the phone cool down and try again.", false)
-    if (mode == Mode.HIGH || mode == Mode.NORMAL && brand == Brand.SAMSUNG)
-        return Advice("The fastest power mode was already on, so heat may be the cause. Let the phone cool down and try again.", false)
-    return Advice("For the highest score, " + when (brand) {
-        Brand.SAMSUNG -> "choose Standard instead of Light in Settings > Device care > Performance."
-        Brand.OPPO -> "turn on High performance mode in Battery."
-        Brand.XIAOMI -> "turn on Ultimate mode in Battery."
-        else -> "turn on the highest performance mode."
-    }, true)
+    if (mode == Mode.LIGHT && percent >= LIGHT_EXPLAINS && !saver(r)) return Slow(percent, lightIsSlower(brand), listOf(), true)
+
+    val start = r.optJSONObject("before")
+    val battery = start?.optDouble("battery_c")?.takeIf { it.isFinite() }
+    val warned = listOfNotNull(start, r.optJSONObject("after_test")).any { it.optInt("thermal_status") > 0 }
+    val powerMode = when {
+        mode == brand.fastest || brand == Brand.PIXEL -> null
+        brand == Brand.SAMSUNG -> "Choose Standard instead of Light in Settings > Device care > Performance."
+        brand == Brand.OPPO -> "Turn on High performance mode in Battery."
+        brand == Brand.XIAOMI -> "Turn on Ultimate mode in Battery."
+        else -> "Choose the fastest one, if your phone has more than one."
+    }
+    val checks = listOfNotNull(
+        ("Battery saver" to "It was on. Turn it off.").takeIf { saver(r) },
+        powerMode?.let { "Power mode" to it },
+        when {
+            battery != null && battery >= WARM -> "Heat" to "It started warm (%.1f °C). Let it cool down first.".format(Locale.US, battery)
+            warned -> "Heat" to "The phone gave a heat warning. Let it cool down first."
+            else -> null
+        },
+        start?.takeIf { it.has("level") && it.getInt("level") < 50 }?.let { "Battery" to "It was at ${it.getInt("level")}%. Some phones slow down under 50%." },
+    )
+    val ran = "One core ran at ${ghz(speed.real)} of ${ghz(speed.most)} GHz."
+    if (checks.isNotEmpty()) return Slow(percent, ran + (if (mode == Mode.LIGHT) " That is much slower than Light mode explains." else "") + " What to check:", checks, saver(r) || powerMode != null)
+    if (battery == null) return Slow(percent, "$ran Close other apps, wait a few minutes and test again.", checks, false)
+    val cool = "Your phone was cool (%.1f °C)".format(Locale.US, battery) + if (brand == Brand.PIXEL) "." else " and in its fastest mode."
+    return Slow(percent, "$ran $cool The phone itself limits the speed. You can look in the Battery settings.", checks, true)
+}
+
+/** From this battery temperature on, a phone counts as warm before a test. */
+const val WARM = 33.0
+
+/** A run next to the slow one before it: a name, before, now, and how much faster it got. */
+class Difference(val title: String, val about: String?, val rows: List<List<String>>)
+
+/** The CPU test before this one, but only if a core was held back in it, or if it was made in Light mode: those ask to test again. */
+fun slowBefore(r: JSONObject, all: List<JSONObject>): JSONObject? {
+    fun full(x: JSONObject) = x.optString("test") == "cpu" && x.optString("ended") == "complete" && !oldCpu(x)
+    if (!full(r)) return null
+    return all.filter { full(it) && it.optLong("time") < r.optLong("time") }.maxByOrNull { it.optLong("time") }?.takeIf { coreSpeed(it)?.held == true || mode(it) == Mode.LIGHT }
+}
+
+fun difference(before: JSONObject, now: JSONObject): Difference {
+    fun n(v: Int) = "%,d".format(Locale.US, v)
+    // Two runs of one phone can differ by this much without any reason.
+    fun change(a: Int, b: Int) = if (maxOf(a, b) < 1.02 * minOf(a, b)) "about the same" else "%+d%%".format(Locale.US, (100.0 * (b - a) / a).roundToInt()).replace('-', '\u2212')
+    fun row(name: String, key: String) = listOf(name, n(before.getInt(key)), n(now.getInt(key)), change(before.getInt(key), now.getInt(key)))
+    val was = coreSpeed(before)
+    val speed = coreSpeed(now)
+    val held = speed?.held == true
+    val one = change(before.getInt("one_core"), now.getInt("one_core"))
+    val title = if (one == "about the same") "About the same as last time" else if (one.startsWith("+")) "Faster than last time" else "Slower than last time"
+    fun name(r: JSONObject) = mode(r)?.takeIf { it != Mode.UNSURE }?.let { nameOnPhone(brand(r), it) ?: it.label }
+    val rows = listOfNotNull(
+        row("One core", "one_core"), row("All cores", "all_cores"),
+        if (was != null && speed != null) listOf("Core speed", "${percent(was)}%", "${percent(speed)}%", "") else null,
+        name(before)?.let { a -> name(now)?.let { b -> listOf("Power mode", a, b, "") } },
+    )
+    return Difference(
+        title + if (held && one.startsWith("+")) ", but still at ${percent(speed!!)}% of its speed" else "",
+        speed?.let { if (!it.held) "Your phone now ran at ${percent(it)}% of its speed." else if (one.startsWith("+")) null else "Your phone ran at ${percent(it)}% of its speed." }, rows,
+    )
 }
 
 /** The tip on the Tests screen, or null for a phone without power modes. */
@@ -116,7 +187,7 @@ fun underTheHood(r: JSONObject): Hood {
     val samples = r.optJSONArray("samples").objects()
     val heat = Score.isHeat(r.optString("test"))
     val speed = if (r.has("one_core_ran")) oneCoreSpeed(r) else null
-    val rows = (if (r.optString("test") == "heat") heatCoreSpeeds(r, samples) else listOf()) + listOfNotNull(
+    val rows = (if (r.optString("test") == "heat" && samples.size >= 6) coreSpeeds(r) else listOf()) + listOfNotNull(
         speed?.let { "Core speed" to it },
         heatLimit(r, samples)?.let { "Heat limit" to it },
         batteryUsed(r, samples)?.let { "Battery used" to it },
@@ -201,6 +272,13 @@ private fun heatLimit(r: JSONObject, samples: List<JSONObject>): String? {
     if (most < 1) return "Got to %.2f of 1.00".format(Locale.US, minOf(most, 0.99))
     val at = samples.firstOrNull { it.optDouble("headroom") >= 1 }?.optInt("t")
     return "Reached" + (at?.let { " at %d:%02d".format(Locale.US, it / 60, it % 60) } ?: "") + ", highest %.2f".format(Locale.US, most)
+}
+
+/** Under the row "Heat limit". "Far from its limit" is only true under half of it. */
+fun heatLimitNote(value: String): String {
+    val got = Regex("""Got to (\d\.\d\d)""").find(value)?.groupValues?.get(1)?.toDouble()
+    return "Heat limit: at 1.00 Android starts to slow the phone down a lot." +
+        (if (got != null && got < 0.5) " A low number is good: the phone is far from its limit." else "") + " Every phone maker sets its own limit."
 }
 
 private fun batteryUsed(r: JSONObject, samples: List<JSONObject>): String? {

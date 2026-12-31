@@ -64,19 +64,19 @@ class AboutPage(private val activity: Activity, back: () -> Unit, updates: View,
         point("The GPU test is classic 3D", "Our own scene with lights, shadows and light beams, drawn at the same size on every phone. It doesn't use ray tracing.")
 
         title("Send your result")
-        add(grey("Open a result and tap \u201CSend my result\u201D. You see everything before it's sent."), top = 12)
+        add(grey("Open a result and tap \u201CSend my result\u201D. You see every line first. You don\u2019t need an account."), top = 12)
         for ((i, text) in listOf(
-            "You need a free GitHub account. Your result and your GitHub name will be public.",
+            "It goes through a small helper that VST runs on Cloudflare to GitHub, and is public there.",
             "VST checks the result and decides what gets into the app. Not every phone is added.",
-            "A phone needs similar results from two people. Then it can show up in Compare under \u201C${By.COMMUNITY.title}\u201D, apart from \u201C${By.VST.title}\u201D.",
+            "One result can show up in Compare under \u201C${By.COMMUNITY.title}\u201D, as \u201Cnot confirmed yet\u201D. A similar result from a second person confirms it.",
         ).withIndex()) add(LinearLayout(activity).apply {
             addView(activity.heading("${i + 1}", 18f, 700).apply { setTextColor(AMBER) }, LinearLayout.LayoutParams(dp(28), LinearLayout.LayoutParams.WRAP_CONTENT))
             addView(activity.words(15f, text = text).apply { setLineSpacing(0f, 1.2f) }, part())
         }, top = 14)
-        add(grey("No account? Share a picture instead. Pictures don't count for the app."), top = 14)
+        add(grey("You can also send it with your own GitHub account. Pictures don\u2019t count for the app."), top = 14)
 
         title("Privacy")
-        add(grey("No ads, no accounts, no tracking. Your results stay on your phone until you share or send them yourself. The app uses the internet only for updates and the list of phones."), top = 12)
+        add(grey("No ads, no accounts, no tracking. Your results stay on your phone until you tap Send or share them. Otherwise the app only goes online for updates and the list of phones."), top = 12)
 
         body.addView(View(activity), wide(dp(28)))
         line()

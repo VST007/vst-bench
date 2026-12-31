@@ -86,7 +86,8 @@ class MainActivity : Activity() {
     // Pages that cover the tabs or a result
     private lateinit var about: AboutPage
     private lateinit var send: SendPage
-    private val covers get() = listOf(shell, detail.view, versus.view, select.view, runs.view, about.view, send.view)
+    private lateinit var community: PhonePage // one phone of other people
+    private val covers get() = listOf(shell, detail.view, versus.view, select.view, runs.view, about.view, send.view, community.view)
 
     // Compare
     private lateinit var compare: ComparePage
@@ -106,6 +107,7 @@ class MainActivity : Activity() {
             about.open -> closeAbout()
             send.open -> closeSend()
             versus.open -> closeVersus()
+            community.open -> closeCommunity()
             runs.open -> closeRuns()
             select.open -> closeSelect()
             detail.open -> closeResult()
@@ -124,15 +126,17 @@ class MainActivity : Activity() {
         if (Runner.results(this).length() > size) watched = true // the phone cut a test off: show what is left of it
 
         window.isNavigationBarContrastEnforced = false
-        info = InfoPage(this)
+        info = InfoPage(this, ::askToShareInfo)
         run = RunPage(this)
         detail = ResultPage(this, back = { closeResult() }, share = ::askHowToShare, askMode = ::askMode, settings = ::openSettings, delete = ::askToDelete,
-            compare = { r -> compared = r; closeResult(); open(Tab.COMPARE, Kind.of(r.getString("test"))) }, send = ::openSend, picture = ::sharePicture)
-        compare = ComparePage(this) { versus.show(own(Phone.NAME, saved, compared, thisBrand), compare.fastest); showShell(); catchBack() }
+            compare = { r -> compared = r; closeResult(); open(Tab.COMPARE, Kind.of(r.getString("test"))) }, send = ::openSend, picture = ::sharePicture,
+            again = { closeResult(); open(Tab.TESTS); testCpu() }, all = { saved }, web = ::openWeb)
+        compare = ComparePage(this, { versus.show(own(Phone.NAME, saved, compared, thisBrand), compare.fastest); showShell(); catchBack() }) { community.show(it); showShell(); catchBack() }
+        community = PhonePage(this) { closeCommunity() }
         versus = VersusPage(this, back = { closeVersus() }, choose = ::choosePhone)
         select = SelectPage(this, back = { closeSelect() }) { times -> runs.show(saved, times); showShell(); catchBack() }
         runs = RunsPage(this, back = { closeRuns() }, rename = ::askName)
-        send = SendPage(this, back = { closeSend() }, go = ::openWeb, picture = ::sharePicture)
+        send = SendPage(this, back = { closeSend() }, send = ::sendNow, github = ::openWeb, place = ::askPlace)
         about = AboutPage(this, back = { closeAbout() }, updates = updates(), web = ::openWeb)
         Community.open(this)
         val home = home()
@@ -145,14 +149,17 @@ class MainActivity : Activity() {
             addView(bar)
         }
         sheet = FrameLayout(this).apply { setBackgroundColor(0xC2060709.toInt()); visibility = View.GONE; setOnClickListener { closeSheet() } }
-        val root = FrameLayout(this).apply { addView(shell); addView(detail.view); addView(versus.view); addView(select.view); addView(runs.view); addView(about.view); addView(send.view); addView(run.view); addView(sheet) }
+        val root = FrameLayout(this).apply { addView(shell); addView(detail.view); addView(versus.view); addView(select.view); addView(runs.view); addView(about.view); addView(send.view); addView(community.view); addView(run.view); addView(sheet) }
         root.setOnApplyWindowInsetsListener { _, insets ->
             val b = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             shell.setPadding(b.left, b.top, b.right, 0)
             bar.setPadding(dp(8), 0, dp(8), b.bottom)
             detail.insets(b.left, b.top, b.right, b.bottom)
             run.view.setPadding(b.left, b.top, b.right, b.bottom)
-            for (v in listOf(versus.view, select.view, runs.view, about.view, send.view)) v.setPadding(b.left, b.top, b.right, b.bottom)
+            for (v in listOf(versus.view, select.view, runs.view, about.view, community.view)) v.setPadding(b.left, b.top, b.right, b.bottom)
+            val keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom
+            send.view.setPadding(b.left, b.top, b.right, maxOf(b.bottom, keyboard))
+            if (keyboard > b.bottom && send.open && sheet.visibility != View.VISIBLE) send.aboveKeyboard()
             sheet.setPadding(b.left, b.top, b.right, insets.getInsets(WindowInsets.Type.ime()).bottom) // the keyboard, for the name of a run
             if (sheet.tag != b.bottom) {
                 sheet.tag = b.bottom
@@ -166,10 +173,12 @@ class MainActivity : Activity() {
         open(tab)
         Updater.open(this)
         Updater.changed = ::showUpdates
+        Sender.changed = ::showSent
         showUpdates()
         // Android can build the screen again at any time, for example after a change of the language.
         if (savedInstanceState?.getBoolean("about") == true) openAbout()
         if (savedInstanceState?.getBoolean("update") == true) openUpdate()
+        if (Sender.outcome != null) main.post(::showSent)
     }
 
     override fun onSaveInstanceState(out: Bundle) {
@@ -180,7 +189,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        if (isFinishing) Updater.changed = {}
+        if (isFinishing) { Updater.changed = {}; Sender.changed = {} }
     }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent) }
@@ -202,7 +211,11 @@ class MainActivity : Activity() {
     }
 
     private val tick = object : Runnable {
-        override fun run() { refresh(); main.postDelayed(this, 1000) }
+        override fun run() {
+            refresh()
+            if (Sender.outcome != null && sheet.visibility != View.VISIBLE) showSent() // it came while a test ran
+            main.postDelayed(this, 1000)
+        }
     }
 
     // ---- The screens ----
@@ -214,6 +227,8 @@ class MainActivity : Activity() {
             for ((view, place) in views) addView(view, place)
         })
     }
+
+    private fun testCpu() = begin { Runner.cpu(this, intent.getIntExtra("job_ms", 5000)) }
 
     private fun home(): View {
         question = heading("How much speed does your phone keep when it gets hot?", 38f).apply { letterSpacing = -0.013f }
@@ -261,7 +276,7 @@ class MainActivity : Activity() {
             addView(View(context), LinearLayout.LayoutParams(0, 0, 1f))
             addView(bars, wide(dp(150), top = dp(12)))
         }
-        val (cpu, _) = row("CPU test", "1 minute") { begin { Runner.cpu(this, intent.getIntExtra("job_ms", 5000)) } }
+        val (cpu, _) = row("CPU test", "1 minute") { testCpu() }
         val (gpu, _) = row("GPU test", "1 minute") {
             begin { Runner.gpu(this, false, intent.getIntExtra("gpu_seconds", Runner.GPU_SECONDS), intent.getIntExtra("sample_ms", Runner.SAMPLE_MS), intent.getIntExtra("gpu_width", Runner.GPU_WIDTH)) }
         }
@@ -519,7 +534,7 @@ class MainActivity : Activity() {
 
     /** Back closes the warning or goes to Tests. On Tests, and during a test, it leaves the app as always. */
     private fun catchBack() {
-        val wanted = !Runner.running && (tab != Tab.TESTS || detail.open || versus.open || select.open || runs.open || about.open || send.open || sheet.visibility == View.VISIBLE)
+        val wanted = !Runner.running && (tab != Tab.TESTS || detail.open || versus.open || select.open || runs.open || about.open || send.open || community.open || sheet.visibility == View.VISIBLE)
         if (wanted == backOn) return
         backOn = wanted
         if (wanted) onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back)
@@ -534,7 +549,7 @@ class MainActivity : Activity() {
         val r = phone.read()
         headroom = r.headroom ?: headroom
         val inside = Temperature.stillWarm(r.headroom ?: headroom, r.status)
-        val warm = listOfNotNull("Battery %.1f °C.".format(Locale.US, r.batteryC).takeIf { r.batteryC >= 33 },
+        val warm = listOfNotNull("Battery %.1f °C.".format(Locale.US, r.batteryC).takeIf { r.batteryC >= WARM },
             inside?.substringAfter("(")?.removeSuffix(")")?.replaceFirstChar { it.uppercase() }?.plus("."))
         val doubts = listOfNotNull(
             ("The phone is charging" to "Unplug it. Charging warms the phone.").takeIf { r.charging },
@@ -574,7 +589,7 @@ class MainActivity : Activity() {
     }
 
     /** A panel from the bottom with a question. Cancel ([no]) is the main button, unless [main] makes it the action. */
-    private fun sheet(title: String, action: String?, go: () -> Unit, main: Boolean = false, no: String = "Cancel", fill: LinearLayout.() -> Unit) {
+    private fun sheet(title: String, action: String?, go: () -> Unit, main: Boolean = false, no: String? = "Cancel", fill: LinearLayout.() -> Unit) {
         updateSheet = null
         val r = dp(28).toFloat()
         val panel = LinearLayout(this).apply {
@@ -584,7 +599,7 @@ class MainActivity : Activity() {
             isClickable = true // a tap next to a button doesn't close it
             addView(number(27, smallest = 16).apply { text = title }, wide(dp(36))) // always on one line
             fill()
-            addView(LinearLayout(context).apply {
+            if (no != null) addView(LinearLayout(context).apply {
                 if (main && action != null) {
                     addView(pill(no) { closeSheet() }, part(dp(60)).apply { marginEnd = dp(12) })
                     return@apply addView(pill(action, main = true) { go() }, part(dp(60)))
@@ -722,6 +737,8 @@ class MainActivity : Activity() {
 
     private fun closeSelect() { select.hide(); showShell(); catchBack() }
 
+    private fun closeCommunity() { community.hide(); showShell(); catchBack() }
+
     private fun closeVersus() { versus.hide(); showShell(); catchBack() }
 
     // ---- One result ----
@@ -755,9 +772,86 @@ class MainActivity : Activity() {
 
     // ---- Sending a result, and the About page ----
 
+    /** Phone info is easily taken for a result, so this says that it isn't one. */
+    private fun askToShareInfo() = sheet("Share phone info", "Share", {
+        closeSheet()
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, info.describe()), null))
+    }, main = true) {
+        addView(words(16f, GREY, text = "This has no scores. To send a score, open it in Results.").apply { setLineSpacing(0f, 1.2f) }, wide(top = dp(16)))
+    }
+
+    /** The two questions about a heat test, before it is sent. Nothing is saved before both have an answer. */
+    private fun askPlace(r: JSONObject) {
+        val answers = mutableMapOf(CASE to r.optString(CASE), PLACE to r.optString(PLACE))
+        val questions = listOf(Triple(CASE, "Case on or off?", CASES), Triple(PLACE, "Where was the phone?", PLACES))
+        fun ask(): Unit = sheet("Before you send", "Continue", {
+            if (questions.all { (key, _, all) -> all.any { it.first == answers[key] } }) {
+                closeSheet()
+                for ((key, value) in answers) save(setOf(r.getLong("time")), key, value)
+                saved.firstOrNull { it.getLong("time") == r.getLong("time") }?.let(::openSend)
+            } else Toast.makeText(this, "Answer both questions first.", Toast.LENGTH_SHORT).show()
+        }, main = true) {
+            addView(words(15f, GREY, text = "Both change how hot a phone gets."), wide(top = dp(8)))
+            for ((key, question, all) in questions) {
+                addView(words(16f, weight = 600, text = question), wide(top = dp(18)))
+                for ((value, label) in all) addView(answer(label, "", answers[key] == value) { answers[key] = value; ask() }.apply { minimumHeight = dp(48); isSelected = answers[key] == value }, wide())
+            }
+        }
+        ask()
+    }
+
+    /** Test builds send to the test address of the helper, which never makes anything public. On the emulated phone it is a copy of the helper. */
+    private fun sendNow(r: JSONObject, body: String) {
+        if (Sender.sending != null) return showSending()
+        Sender.send(this, intent.getStringExtra("send_url")?.takeIf { BuildConfig.DEBUG } ?: BuildConfig.SEND_URL, r.getLong("time"), body)
+        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(send.view.windowToken, 0)
+        showSending()
+    }
+
+    private fun showSending() = sheet("Sending", null, {}, no = null) {
+        addView(words(16f, GREY, text = "This takes a few seconds."), wide(top = dp(12)))
+    }
+
+    /** How sending went. Waits while a test runs or the screen is off. */
+    private fun showSent() {
+        val (time, outcome) = Sender.outcome ?: return
+        if (Runner.running) return
+        Sender.outcome = null
+        val all = showResults()
+        val r = all.firstOrNull { it.getLong("time") == time }
+        if (outcome.end == Send.End.SENT) {
+            if (send.open) closeSend()
+            if (detail.open && r != null) detail.update(r)
+        }
+        val (title, text) = when (outcome.end) {
+            Send.End.SENT -> if (outcome.url.isEmpty()) "Sent as a test" to "The helper checked it. Nothing is public."
+                else "Sent. Thank you!" to "VST checks it next. If it\u2019s approved, your phone appears in Compare under \u201C${By.COMMUNITY.title}\u201D."
+            Send.End.NO_INTERNET -> "No internet" to "Nothing was sent. Connect to the internet and try again."
+            Send.End.UNSURE -> "It didn\u2019t work" to "The helper didn\u2019t confirm it, so it may or may not have arrived. Just try again: the same result is never added twice."
+            Send.End.LIMIT -> "Enough for today" to "There is a daily limit against spam. Try again tomorrow."
+            Send.End.REFUSED -> "It wasn\u2019t accepted" to "The helper can\u2019t read this result. Check for an update of the app, then try again."
+        }
+        val fine = outcome.end == Send.End.SENT
+        val again = outcome.end == Send.End.NO_INTERNET || outcome.end == Send.End.UNSURE
+        sheet(title, if (again) "Try again" else null, { closeSheet(); if (r != null) openSend(r) }, main = true, no = if (fine) "Done" else if (again) "Close" else "OK") {
+            addView(words(16f, GREY, text = text).apply { setLineSpacing(0f, 1.2f) }, wide(top = dp(12)))
+            fun link(label: String, click: () -> Unit) = addView(words(16f, AMBER, 600, label).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                minHeight = dp(48)
+                background = touch(null)
+                asButton { closeSheet(); click() }
+            }, wide(top = dp(8)))
+            if (fine && outcome.url.isNotEmpty()) link("See it on GitHub") { openWeb(outcome.url) }
+            if (!fine && outcome.end != Send.End.NO_INTERNET && r != null) link("Send with my GitHub account") { openWeb(Send.form(rows(r), Sender.contact(this@MainActivity))) }
+        }
+    }
+
+    private fun memoryGb() = ActivityManager.MemoryInfo().also(getSystemService(ActivityManager::class.java)::getMemoryInfo).totalMem / 1073741824.0
+    private fun rows(r: JSONObject) = Send.rows(r, Phone.NAME, memoryGb(), Sender.number(this))
+
     private fun openSend(r: JSONObject) {
-        val memory = ActivityManager.MemoryInfo().also(getSystemService(ActivityManager::class.java)::getMemoryInfo)
-        send.show(r, memory.totalMem / 1073741824.0)
+        if (Send.asksPlace(r)) return askPlace(r)
+        send.show(r, memoryGb())
         showShell()
         catchBack()
     }
@@ -780,7 +874,7 @@ class MainActivity : Activity() {
 
     /** Home, the list and the bottom bar are hidden behind a test or a result, and stay where they were scrolled to. */
     private fun showShell() {
-        shell.visibility = if (Runner.running || detail.open || versus.open || select.open || about.open) View.GONE else View.VISIBLE
+        shell.visibility = if (Runner.running || detail.open || versus.open || select.open || about.open || community.open) View.GONE else View.VISIBLE
         if (detail.open) detail.view.visibility = if (send.open) View.GONE else View.VISIBLE
     }
 

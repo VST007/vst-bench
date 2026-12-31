@@ -1,0 +1,18 @@
+Phone: Samsung S25 (SM-S931B)
+Android: 17
+System version: BP4A.251205.006.S948BXXU1AZA1
+Security patch: 2026-12-01
+Chip: QTI SM8750
+Memory: 10.9 GB
+Test: CPU test
+One core: 975
+All cores: 946
+Core speed, one core: 4.5 of 4.5 GHz (100%)
+Power mode: Normal (Standard)
+Battery saver: Off
+Battery at the start: 49%, 32.4 °C
+Battery at the end: 33.0 °C
+Heat warning from phone: Light
+App: VST Bench 0.9.10, CPU test version 2
+App number: 7K4M-92QX
+Check code: 170E-3900

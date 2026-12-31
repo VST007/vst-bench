@@ -21,24 +21,81 @@ class HoodTest {
         assertNull(suggest(JSONObject("""{"test":"gpu","phone":{"brand":"OPPO"}}""")))
     }
 
-    @Test fun adviceOnlyWhenACoreWasHeldBack() {
-        assertNull(advice(run("OPPO", 4500)))
-        assertTrue(advice(run("OPPO", 2880))!!.text.contains("High performance mode in Battery"))
-        assertTrue(advice(run("Xiaomi", 2880))!!.text.contains("Ultimate mode in Battery"))
-        assertTrue(advice(run("samsung", 2880))!!.text.contains("Standard instead of Light in Settings > Device care > Performance"))
-        assertTrue(advice(run("Sony", 2880))!!.text.contains("the highest performance mode"))
-        // Already in the fastest mode, or no modes at all: a power mode can't help.
-        assertFalse(advice(run("OPPO", 2880).put(POWER_MODE, "high"))!!.settings)
-        assertFalse(advice(run("samsung", 2880).put(POWER_MODE, "normal"))!!.settings)
-        assertFalse(advice(run("Google", 2880, "Pixel 10 Pro"))!!.settings)
+    /** The two Samsungs from GitHub on 30 and 31 Dec 2026. */
+    private fun s25(mhz: Int, mode: String, time: Long = 1) = run("samsung", mhz, "SM-S931B", time).put(POWER_MODE, mode).put("before", JSONObject("""{"level":51,"battery_c":30.0,"thermal_status":0}""")).also { it.getJSONObject("phone").put("max_mhz", org.json.JSONArray(listOf(3530, 4470))) }
+    private fun a24() = run("samsung", 900, "SM-A245F").put(POWER_MODE, "light").put("before", JSONObject("""{"level":55,"battery_c":36.1,"thermal_status":0}""")).also { it.getJSONObject("phone").put("max_mhz", org.json.JSONArray(listOf(2000, 2200))) }
+    private fun with(maker: String, mhz: Int, mode: String, battery: Double, level: Int = 80, model: String = "X") = run(maker, mhz, model).put(POWER_MODE, mode).put("before", JSONObject().put("level", level).put("battery_c", battery))
+    private fun saver(r: JSONObject) = r.also { it.getJSONObject("phone").put("battery_saver", true) }
+
+    @Test fun lightModeIsOneThingAndMuchSlowerAnother() {
+        val light = slow(s25(3530, "light"))!!
+        assertEquals("Your phone ran at 79% of its speed" to "Light mode is slower. Test in Standard mode for the ranking.", light.title to light.about)
+        assertTrue(light.checks.isEmpty())
+        val more = slow(a24())!!
+        assertEquals("Your phone ran at 41% of its speed", more.title)
+        assertEquals("One core ran at 0.9 of 2.2 GHz. That is much slower than Light mode explains. What to check:", more.about)
+        assertEquals(listOf("Power mode" to "Choose Standard instead of Light in Settings > Device care > Performance.", "Heat" to "It started warm (36.1 °C). Let it cool down first."), more.checks)
+        assertEquals("Battery saver" to "It was on. Turn it off.", slow(saver(a24()))!!.checks.first())
+        assertNull(slow(s25(4470, "normal")))
+    }
+
+    @Test fun lightIsOnlySuggestedWhenItExplainsTheSpeed() {
+        fun open(r: JSONObject) = r.also { it.remove(POWER_MODE) }
+        assertEquals(Mode.LIGHT, suggest(open(s25(3530, ""))))
+        assertNull(suggest(open(a24())))
+        assertNull(suggest(open(saver(s25(3530, "")))))
+        assertNull(suggest(saver(run("OPPO", 2488))))
+    }
+
+    @Test fun theSameRuleForAllBrands() {
+        fun checks(r: JSONObject) = slow(r)!!.checks
+        assertEquals(listOf("Power mode" to "Turn on High performance mode in Battery."), checks(with("OPPO", 2488, "normal", 25.0)))
+        assertEquals(listOf("Power mode" to "Turn on Ultimate mode in Battery."), checks(with("Xiaomi", 2880, "normal", 25.0)))
+        assertEquals(listOf("Power mode" to "Choose the fastest one, if your phone has more than one.", "Battery" to "It was at 41%. Some phones slow down under 50%."), checks(with("Sony", 2880, "normal", 25.0, 41)))
+        assertEquals(listOf("Heat"), checks(with("Google", 2880, "normal", 35.0, model = "Pixel 10 Pro")).map { it.first })
+    }
+
+    /** The OPPO Find X9 Ultra of a viewer: High performance mode, 28.6 °C, and still 53%. */
+    @Test fun heatIsNotBlamedOnACoolPhone() {
+        val oppo = slow(with("OPPO", 2440, "high", 28.6))!!
+        assertEquals("One core ran at 2.4 of 4.6 GHz. Your phone was cool (28.6 °C) and in its fastest mode. The phone itself limits the speed. You can look in the Battery settings.", oppo.about)
+        assertTrue(oppo.checks.isEmpty() && oppo.settings)
+        assertEquals("The phone gave a heat warning. Let it cool down first.", slow(with("OPPO", 2440, "high", 28.6).put("after_test", JSONObject("""{"thermal_status":2}""")))!!.checks.single().second)
+        assertTrue(slow(run("OPPO", 2440).put(POWER_MODE, "high"))!!.about.endsWith("Close other apps, wait a few minutes and test again."))
+    }
+
+    @Test fun theNextRunShowsTheDifference() {
+        val first = s25(3530, "light", 1).put("one_core", 824).put("all_cores", 938)
+        val second = s25(4470, "normal", 2).put("one_core", 975).put("all_cores", 946)
+        val all = listOf(first, second)
+        assertEquals(first, slowBefore(second, all))
+        assertNull(slowBefore(first, all))
+        assertNull(slowBefore(s25(4470, "normal", 3), all)) // the run before that one was fine
+        val almost = s25(3700, "light", 3).put("one_core", 860).put("all_cores", 940) // 83%: not held back, but Light mode still asks to test again
+        assertNull(slow(almost))
+        assertEquals(almost, slowBefore(s25(4470, "normal", 4), all + almost))
+        val d = difference(first, second)
+        assertEquals("Faster than last time" to "Your phone now ran at 100% of its speed.", d.title to d.about)
+        assertEquals(listOf(listOf("One core", "824", "975", "+18%"), listOf("All cores", "938", "946", "about the same"), listOf("Core speed", "79%", "100%", ""), listOf("Power mode", "Light", "Standard", "")), d.rows)
+        val still = difference(first, s25(3000, "light", 2).put("one_core", 850).put("all_cores", 938))
+        assertEquals("Faster than last time, but still at 67% of its speed" to null, still.title to still.about)
+        val slower = difference(second, s25(3000, "light", 3).put("one_core", 780).put("all_cores", 946))
+        assertEquals("Slower than last time" to "Your phone ran at 67% of its speed.", slower.title to slower.about)
+        assertEquals("\u221220%", slower.rows[0][3])
+        assertEquals("About the same as last time", difference(first, first).title)
     }
 
     @Test fun heldBackIsUnder80Percent() {
         // The OPPO on 27 Dec 2026: 85% in High performance mode, 54% in Balanced.
         assertEquals(Mode.HIGH, suggest(run("OPPO", 3917)))
-        assertNull(advice(run("OPPO", 3917)))
+        assertNull(slow(run("OPPO", 3917)))
         assertEquals(Mode.NORMAL, suggest(run("OPPO", 2488)))
         assertEquals(listOf(true, false), listOf(3680, 3690).map { coreSpeed(run("OPPO", it))!!.held })
+    }
+
+    @Test fun farFromTheHeatLimitOnlyUnderHalf() {
+        fun far(value: String) = heatLimitNote(value).contains("far from its limit")
+        assertEquals(listOf(true, false, false, false), listOf("Got to 0.03 of 1.00", "Got to 0.53 of 1.00", "Reached at 4:10, highest 1.02", "No reading").map(::far)) // 0.03: the OPPO Find X9 Ultra, 0.53: the Find X10 Pro Max
     }
 
     @Test fun oldJobsKeepTheirOldMark() {

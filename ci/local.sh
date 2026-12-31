@@ -14,14 +14,15 @@ import os,re,sys
 r=sys.argv[1]+"/app/src/main/res/"; g=open(sys.argv[1]+"/app/build.gradle.kts").read()
 d=[f.split('.')[0] for x in ("drawable","drawable-nodpi") for f in os.listdir(r+x)]; fonts=[f.split('.')[0] for f in os.listdir(r+"font")]
 c=lambda v:"".join(f"const val {x}={i+1};" for i,x in enumerate(v))
-open("stub/S.kt","w").write("package com.vst.bench\nobject R { object drawable {"+c(d)+"}\nobject font {"+c(fonts)+"} }\nobject BuildConfig { const val DEBUG=true; val IN_APP_UPDATE=false; const val VERSION_CODE="+re.search(r"versionCode = (\d+)",g)[1]+"; const val VERSION_NAME=\""+re.search(r'versionName = "(.*)"',g)[1]+"\"; const val UPDATE_URL=\"asset:update/app.json\"; const val PHONES_URL=\"asset:update/phones.json\" }\n")
+open("stub/S.kt","w").write("package com.vst.bench\nobject R { object drawable {"+c(d)+"}\nobject font {"+c(fonts)+"} }\nobject BuildConfig { const val DEBUG=true; val IN_APP_UPDATE=false; const val VERSION_CODE="+re.search(r"versionCode = (\d+)",g)[1]+"; const val VERSION_NAME=\""+re.search(r'versionName = "(.*)"',g)[1]+"\"; const val UPDATE_URL=\"asset:update/app.json\"; const val PHONES_URL=\"asset:update/phones.json\"; const val SEND_URL=\"https://example.org/test\" }\n")
 open("stub/F.kt","w").write("package androidx.core.content\nobject FileProvider { fun getUriForFile(c: android.content.Context, a: String, f: java.io.File): android.net.Uri = TODO() }\n")
 PY
 g++ -std=c++17 -O2 -ffp-contract=off -Wall -Wextra -pthread "$R/ci/native_test.cpp" -o native_test && ./native_test | tail -1
-python3 -I "$R/ci/check_sent.py" --test
 python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$R/ci/smoke.py"
 K="kotlinc/bin/kotlinc -jvm-target 17 -nowarn"
 $K -no-jdk -cp jc:android.jar -d m.jar stub/*.kt "$R"/app/src/main/java/com/vst/bench/*.kt
 $K -Xfriend-paths="$T/m.jar" -cp "jc:m.jar:$JUNIT" -d t.jar "$R"/app/src/test/java/com/vst/bench/*.kt
 cd "$R/app"
 java -cp "$T/jc:$T/m.jar:$T/t.jar:$JUNIT:$HAM:$T/kotlinc/lib/kotlin-stdlib.jar:$T/android.jar" org.junit.runner.JUnitCore $(cd src/test/java/com/vst/bench && ls | sed 's/\(.*\)\.kt/com.vst.bench.\1/') | grep -v -E '^\s+at (org.junit|java|jdk)' | head -40
+python3 -I "$R/ci/check_sent.py" --test
+node "$R/ci/helper_test.mjs"

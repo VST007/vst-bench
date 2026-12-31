@@ -13,3 +13,4 @@ local.properties
 vst-bench-results*
 # The pretend update, made by android.yml
 app/src/debug/assets/update/
+__pycache__/

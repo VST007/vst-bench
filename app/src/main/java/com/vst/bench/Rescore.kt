@@ -157,20 +157,14 @@ fun ranOn(result: JSONObject): String? {
         if (seen.isEmpty()) return top?.let { t -> "up to ${ghz(on.maxOf { t[it.core] }.toDouble())}" } ?: "speed hidden by this phone"
         return ghz(seen.sumOf { it.mhz.toDouble() * it.seen } / seen.sumOf { it.seen })
     }
-    /** Only from measured speeds. Why it happens can't be seen, so the line names what can cause it. */
-    fun held(): String {
-        val speed = coreSpeed(result)?.takeIf { it.held } ?: return ""
-        val causes = if (brand(result) == Brand.PIXEL) "Heat or the battery level" else "The power mode, heat or the battery level"
-        return "\nThis phone held its core back: %.1f of %.1f GHz. $causes may cause this.".format(Locale.US, speed.real / 1000, speed.most / 1000)
-    }
     fun share(on: List<Spot>) = 100.0 * on.sumOf { it.seen } / total
 
     // Under 1% is only a hop.
     val (core, main) = spots.groupBy { it.core }.maxByOrNull { share(it.value) }!!
-    if (share(main) >= 99) return "Ran on: ${kind(core, top).ifEmpty { null }?.plus("core") ?: "core $core"}, ${speed(main)}${held()}"
+    if (share(main) >= 99) return "Ran on: ${kind(core, top).ifEmpty { null }?.plus("core") ?: "core $core"}, ${speed(main)}"
     val kinds = spots.groupBy { kind(it.core, top) }.filter { share(it.value) >= 1 }.toList().sortedByDescending { share(it.second) }
-    if (kinds.size == 1) return "Ran on: moved between ${kinds[0].first}cores, ${speed(kinds[0].second)}${held()}"
-    return "Ran on: moved between cores\n" + kinds.joinToString("\n") { (kind, on) -> "${share(on).roundToInt()}% ${kind}core, ${speed(on)}" } + held()
+    if (kinds.size == 1) return "Ran on: moved between ${kinds[0].first}cores, ${speed(kinds[0].second)}"
+    return "Ran on: moved between cores\n" + kinds.joinToString("\n") { (kind, on) -> "${share(on).roundToInt()}% ${kind}core, ${speed(on)}" }
 }
 
 /** 77%, 26.9 °C */

@@ -3,6 +3,7 @@
 # Needs KEY (the key as text), RELEASE_KEYSTORE (where to put it for a moment) and RELEASE_KEYSTORE_PASSWORD, from GitHub's secrets.
 set -euo pipefail
 if [ -z "${KEY:-}" ] || [ -z "${RELEASE_KEYSTORE_PASSWORD:-}" ]; then echo "::error::A signing secret is missing, see RELEASING.md"; exit 1; fi
+if grep -q "^helper=.*example" gradle.properties; then echo "::error::The address of the helper is missing in gradle.properties"; exit 1; fi
 version="$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)"
 code="$(sed -n 's/^ *versionCode = \([0-9]*\)$/\1/p' app/build.gradle.kts)"
 name="vst-bench-$version.apk"

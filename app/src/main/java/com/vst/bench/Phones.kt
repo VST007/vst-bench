@@ -8,11 +8,14 @@ import org.json.JSONObject
  */
 enum class By(val title: String) { YOU("Your phone"), VST("Tested by VST"), COMMUNITY("From the community") }
 
-/** A main score. [note]: the usual range. */
-data class Speed(val best: Int, val note: String)
+/**
+ * A main score. [note]: the usual range, or who sent it. [core]: how much of its top speed the core reached in the one-core test,
+ * in %, and [ghz] says it in words. [confirmed]: false for a score from the community that no second person got yet.
+ */
+data class Speed(val best: Int, val note: String, val core: Int? = null, val ghz: String? = null, val confirmed: Boolean = true)
 
 /** A heat run of 20 minutes. Without [after] and [keeps] the run was cut off, and [stopped] says how. */
-data class Kept(val peak: Int, val after: Int? = null, val keeps: Int? = null, val stopped: String? = null)
+data class Kept(val peak: Int, val after: Int? = null, val keeps: Int? = null, val stopped: String? = null, val note: String? = null, val confirmed: Boolean = true)
 
 /** The results of one power mode. Null: not tested in that mode, and then the app says so. */
 data class Scores(val one: Speed? = null, val all: Speed? = null, val gpu: Speed? = null, val cpuHeat: Kept? = null, val gpuHeat: Kept? = null)
@@ -21,6 +24,7 @@ data class Entry(
     val name: String, val by: By, val brand: Brand,
     val normal: Scores = Scores(),
     val high: Scores = Scores(), // only for phones whose fastest mode isn't the normal one (Brand.fastest)
+    val light: Scores = Scores(), // only phones from the community. Shown, but never ranked
     val about: String? = null, // something that everyone should know about this phone
     // The other power modes as text, under the normal score. Never ranked, and never mixed with it.
     val lightText: Map<Kind, String> = mapOf(), val highText: Map<Kind, String> = mapOf(),
@@ -28,6 +32,7 @@ data class Entry(
     val oldCpu: Boolean = false, // has results of the old CPU test, only on the user's own phone
 ) {
     fun scores(fastest: Boolean) = if (fastest && brand.fastest == Mode.HIGH) high else normal
+    fun scores(mode: Mode) = when (mode) { Mode.LIGHT -> light; Mode.NORMAL -> normal; Mode.HIGH -> high; Mode.UNSURE -> Scores() }
 }
 
 object Phones {
