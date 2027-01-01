@@ -87,7 +87,14 @@ class MainActivity : Activity() {
     private lateinit var about: AboutPage
     private lateinit var send: SendPage
     private lateinit var community: PhonePage // one phone of other people
-    private val covers get() = listOf(shell, detail.view, versus.view, select.view, runs.view, about.view, send.view, community.view)
+    private val covers get() = listOf(shell, detail.view, versus.view, select.view, runs.view, about.view, send.view, community.view, speed.view, heat.view)
+
+    // Before a test
+    private lateinit var speed: SpeedPage // the speed check before the 1-minute CPU test
+    private lateinit var heat: HeatPage
+    private var speedTurn = 0 // a check from an earlier turn is no longer wanted
+    private var speedBefore: Int? = null // the first check that was held back, in %
+    private var unfocused = false // something like the quick settings covered the speed check
 
     // Compare
     private lateinit var compare: ComparePage
@@ -104,6 +111,8 @@ class MainActivity : Activity() {
         val from = compared
         when {
             sheet.visibility == View.VISIBLE -> closeSheet()
+            speed.open -> closeSpeed()
+            heat.open -> closeHeat()
             about.open -> closeAbout()
             send.open -> closeSend()
             versus.open -> closeVersus()
@@ -116,7 +125,7 @@ class MainActivity : Activity() {
         }
     }
     private var backOn = false
-    private companion object { const val ALLOW = 1 }
+    private companion object { const val ALLOW = 1; const val CHARGING = "The phone is charging"; const val STILL_WARM = "The phone is still warm"; var pretended = 0 }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -130,7 +139,7 @@ class MainActivity : Activity() {
         run = RunPage(this)
         detail = ResultPage(this, back = { closeResult() }, share = ::askHowToShare, askMode = ::askMode, settings = ::openSettings, delete = ::askToDelete,
             compare = { r -> compared = r; closeResult(); open(Tab.COMPARE, Kind.of(r.getString("test"))) }, send = ::openSend, picture = ::sharePicture,
-            again = { closeResult(); open(Tab.TESTS); testCpu() }, all = { saved }, web = ::openWeb)
+            again = { closeResult(); open(Tab.TESTS); testCpu() }, why = ::explainHeld, all = { saved }, web = ::openWeb)
         compare = ComparePage(this, { versus.show(own(Phone.NAME, saved, compared, thisBrand), compare.fastest); showShell(); catchBack() }) { community.show(it); showShell(); catchBack() }
         community = PhonePage(this) { closeCommunity() }
         versus = VersusPage(this, back = { closeVersus() }, choose = ::choosePhone)
@@ -138,6 +147,8 @@ class MainActivity : Activity() {
         runs = RunsPage(this, back = { closeRuns() }, rename = ::askName)
         send = SendPage(this, back = { closeSend() }, send = ::sendNow, github = ::openWeb, place = ::askPlace)
         about = AboutPage(this, back = { closeAbout() }, updates = updates(), web = ::openWeb)
+        speed = SpeedPage(this, { closeSpeed() }, settingsLabel(thisBrand) to ::openSettings, test = { startCpu() }, again = { checkSpeed(0) })
+        heat = HeatPage(this, { closeHeat() }, ::startHeat)
         Community.open(this)
         val home = home()
         pages = mapOf(Tab.TESTS to home, Tab.RESULTS to results(), Tab.COMPARE to compare.view, Tab.INFO to info.view)
@@ -149,14 +160,14 @@ class MainActivity : Activity() {
             addView(bar)
         }
         sheet = FrameLayout(this).apply { setBackgroundColor(0xC2060709.toInt()); visibility = View.GONE; setOnClickListener { closeSheet() } }
-        val root = FrameLayout(this).apply { addView(shell); addView(detail.view); addView(versus.view); addView(select.view); addView(runs.view); addView(about.view); addView(send.view); addView(community.view); addView(run.view); addView(sheet) }
+        val root = FrameLayout(this).apply { addView(shell); addView(detail.view); addView(versus.view); addView(select.view); addView(runs.view); addView(about.view); addView(send.view); addView(community.view); addView(speed.view); addView(heat.view); addView(run.view); addView(sheet) }
         root.setOnApplyWindowInsetsListener { _, insets ->
             val b = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             shell.setPadding(b.left, b.top, b.right, 0)
             bar.setPadding(dp(8), 0, dp(8), b.bottom)
             detail.insets(b.left, b.top, b.right, b.bottom)
             run.view.setPadding(b.left, b.top, b.right, b.bottom)
-            for (v in listOf(versus.view, select.view, runs.view, about.view, community.view)) v.setPadding(b.left, b.top, b.right, b.bottom)
+            for (v in listOf(versus.view, select.view, runs.view, about.view, community.view, speed.view, heat.view)) v.setPadding(b.left, b.top, b.right, b.bottom)
             val keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom
             send.view.setPadding(b.left, b.top, b.right, maxOf(b.bottom, keyboard))
             if (keyboard > b.bottom && send.open && sheet.visibility != View.VISIBLE) send.aboveKeyboard()
@@ -178,6 +189,12 @@ class MainActivity : Activity() {
         // Android can build the screen again at any time, for example after a change of the language.
         if (savedInstanceState?.getBoolean("about") == true) openAbout()
         if (savedInstanceState?.getBoolean("update") == true) openUpdate()
+        savedInstanceState?.getBooleanArray("heat")?.let { (gpu, caseOff, table) -> heatMinutes = savedInstanceState.getInt("minutes", heatMinutes); length(heatMinutes); openHeat(gpu, caseOff, table) }
+        if (savedInstanceState?.getBoolean("speed") == true) { // onStart checks again
+            speedBefore = savedInstanceState.getInt("speed_before").takeIf { it > 0 }
+            speed.measuring()
+            showShell()
+        }
         if (Sender.outcome != null) main.post(::showSent)
     }
 
@@ -185,6 +202,9 @@ class MainActivity : Activity() {
         super.onSaveInstanceState(out)
         out.putBoolean("update", updateSheet != null)
         out.putBoolean("about", about.open)
+        out.putBoolean("speed", speed.open)
+        out.putInt("speed_before", speedBefore ?: 0)
+        if (heat.open) { out.putBooleanArray("heat", booleanArrayOf(heat.gpu, heat.caseOff, heat.table)); out.putInt("minutes", heatMinutes) }
     }
 
     override fun onDestroy() {
@@ -192,20 +212,30 @@ class MainActivity : Activity() {
         if (isFinishing) { Updater.changed = {}; Sender.changed = {} }
     }
 
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent) }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); Updater.phonesUrl = intent.getStringExtra("phones_url") }
 
     override fun onStart() {
         super.onStart()
         wasRunning = null
         tick.run()
         if (tab == Tab.INFO) info.show()
+        Updater.phonesUrl = intent.getStringExtra("phones_url")
         Updater.checkOnceADay()
+        if (speed.open) checkSpeed(800) // back from the settings. The phone first finishes its own animation
+    }
+
+    /** The quick settings can change the power mode too, without leaving the app. */
+    override fun onWindowFocusChanged(focus: Boolean) {
+        super.onWindowFocusChanged(focus)
+        if (!focus) unfocused = true
+        else if (unfocused) { unfocused = false; if (speed.shown?.starts == false) checkSpeed(800) }
     }
 
     override fun onStop() {
         super.onStop()
         main.removeCallbacks(tick)
         info.hide()
+        if (speed.open) { speedTurn++; Native.cancel(true) }
         // Android slows down apps in the background, so the rest of the run would be wrong.
         Runner.stop("stopped because the app left the screen")
     }
@@ -228,7 +258,7 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun testCpu() = begin { Runner.cpu(this, intent.getIntExtra("job_ms", 5000)) }
+    private fun testCpu() = begin(::beginCpu)
 
     private fun home(): View {
         question = heading("How much speed does your phone keep when it gets hot?", 38f).apply { letterSpacing = -0.013f }
@@ -281,10 +311,10 @@ class MainActivity : Activity() {
             begin { Runner.gpu(this, false, intent.getIntExtra("gpu_seconds", Runner.GPU_SECONDS), intent.getIntExtra("sample_ms", Runner.SAMPLE_MS), intent.getIntExtra("gpu_width", Runner.GPU_WIDTH)) }
         }
         val (cpuHeat, cpuTime) = row("CPU heat test", "") {
-            begin { Runner.heat(this, intent.getIntExtra("heat_seconds", heatMinutes * 60), intent.getIntExtra("sample_ms", Runner.SAMPLE_MS)) }
+            openHeat(gpu = false)
         }
         val (gpuHeat, gpuTime) = row("GPU heat test", "") {
-            begin { Runner.gpu(this, true, intent.getIntExtra("heat_seconds", heatMinutes * 60), intent.getIntExtra("sample_ms", Runner.SAMPLE_MS), intent.getIntExtra("gpu_width", Runner.GPU_WIDTH)) }
+            openHeat(gpu = true)
         }
         heatTimes = listOf(cpuTime, gpuTime)
         lengths = Runner.HEAT_MINUTES.sortedDescending().map { m ->
@@ -345,6 +375,7 @@ class MainActivity : Activity() {
 
     /** Something changed in the updater. */
     private fun showUpdates() {
+        if (!Runner.running) compare.changed()
         val state = Updater.state
         val found = state as? Updater.Found
         newer.visibility = if (found == null) View.GONE else View.VISIBLE
@@ -534,7 +565,7 @@ class MainActivity : Activity() {
 
     /** Back closes the warning or goes to Tests. On Tests, and during a test, it leaves the app as always. */
     private fun catchBack() {
-        val wanted = !Runner.running && (tab != Tab.TESTS || detail.open || versus.open || select.open || runs.open || about.open || send.open || community.open || sheet.visibility == View.VISIBLE)
+        val wanted = !Runner.running && (tab != Tab.TESTS || detail.open || versus.open || select.open || runs.open || about.open || send.open || community.open || speed.open || heat.open || sheet.visibility == View.VISIBLE)
         if (wanted == backOn) return
         backOn = wanted
         if (wanted) onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back)
@@ -543,33 +574,119 @@ class MainActivity : Activity() {
 
     // ---- Before a test ----
 
-    /** Warns about things that make a result unfair, then starts. */
-    private fun begin(start: () -> Unit) {
-        if (Runner.running) return
-        val r = phone.read()
+    /** What makes a result unfair right now, and why. */
+    private fun doubts(r: Phone.Reading): List<Pair<String, String>> {
         headroom = r.headroom ?: headroom
         val inside = Temperature.stillWarm(r.headroom ?: headroom, r.status)
         val warm = listOfNotNull("Battery %.1f °C.".format(Locale.US, r.batteryC).takeIf { r.batteryC >= WARM },
             inside?.substringAfter("(")?.removeSuffix(")")?.replaceFirstChar { it.uppercase() }?.plus("."))
-        val doubts = listOfNotNull(
-            ("The phone is charging" to "Unplug it. Charging warms the phone.").takeIf { r.charging },
+        return listOfNotNull(
+            (CHARGING to "Unplug it. Charging warms the phone.").takeIf { r.charging },
             ("Battery saver is on" to "Turn it off. It slows the phone down.").takeIf { phone.batterySaver() },
             ("The battery is under 50%" to "Some phones slow down on a low battery.").takeIf { r.level < 50 },
-            ("The phone is still warm" to "Let it cool down first. A warm phone can start slower.\n${warm.joinToString(" ")}").takeIf { warm.isNotEmpty() },
+            (STILL_WARM to "Let it cool down first. A warm phone can start slower.\n${warm.joinToString(" ")}").takeIf { warm.isNotEmpty() },
+            ("Your phone is very cold" to "It can score higher than usual.").takeIf { Ready.cold(r.batteryC) },
         )
+    }
+
+    /** Warns about things that make a result unfair, then starts. The heat tests have a page for that. */
+    private fun begin(start: () -> Unit) {
+        if (Runner.running) return
+        val doubts = doubts(phone.read())
         val go = { closeSheet(); start(); wasRunning = null; refresh() }
         if (doubts.isEmpty()) go() else warn(doubts, go)
     }
 
+    // The speed check before the 1-minute CPU test.
+
+    /** Made up speeds for the emulated phone, which hides its own: "2450/4551,4250/4551", one for every check. */
+    private fun pretend() = intent.getStringExtra("check_mhz")?.takeIf { BuildConfig.DEBUG }?.split(",")
+
+    /** A phone that hides its speeds starts right away. */
+    private fun beginCpu() {
+        pretended = 0
+        speedBefore = null
+        if (pretend() == null && Phone.topSpeeds().any { it == null }) startCpu() else checkSpeed(0)
+    }
+
+    private fun checkSpeed(wait: Long) {
+        val mine = ++speedTurn
+        speed.measuring()
+        showShell()
+        catchBack()
+        main.postDelayed({
+            if (mine != speedTurn) return@postDelayed
+            Native.cancel(false)
+            val first = phone.read() // the check heats the chip
+            kotlin.concurrent.thread(name = "speed check") {
+                val tops = Phone.topSpeeds()
+                val ran = Native.check(1000, 300, Ready.fastCores(tops), 3000) // the first reading is often from a smaller core
+                main.post { if (mine == speedTurn) checked(Ready.speed(ran, tops), first) }
+            }
+        }, wait)
+    }
+
+    private fun checked(real: CoreSpeed?, first: Phone.Reading) {
+        val now = pretend()?.let { all -> all[minOf(pretended++, all.lastIndex)].split("/").map(String::toDouble).let { (mhz, top) -> CoreSpeed(mhz, top) } } ?: real
+        val screen = now?.let { Ready.check(it, speedBefore, thisBrand, phone.batterySaver(), Community.steps[Build.MANUFACTURER.lowercase(Locale.US)]) } ?: return startCpu(first)
+        if (now.held && speedBefore == null) speedBefore = screen.percent
+        speed.show(screen)
+        val mine = speedTurn
+        if (screen.starts) main.postDelayed({ if (mine == speedTurn) startCpu(first) }, 3000)
+    }
+
+    /** [first]: after Test anyway the chip has cooled down again, so then it is read at the start. */
+    private fun startCpu(first: Phone.Reading? = null) {
+        speedTurn++
+        speed.hide()
+        Runner.cpu(this, intent.getIntExtra("job_ms", 5000), first)
+        wasRunning = null
+        refresh()
+    }
+
+    private fun closeSpeed() {
+        speedTurn++
+        Native.cancel(true)
+        speed.hide()
+        showShell()
+        catchBack()
+    }
+
+    // The page before a heat test.
+
+    private fun openHeat(gpu: Boolean, caseOff: Boolean = false, table: Boolean = false) {
+        if (Runner.running) return
+        heat.show(gpu, heatMinutes, caseOff, table)
+        showHeat(phone.read())
+        showShell()
+        catchBack()
+    }
+
+    /** Charging has its own line there. */
+    private fun showHeat(r: Phone.Reading) = doubts(r).let { all -> heat.update(r.batteryC, all.any { it.first == STILL_WARM }, r.charging, all.filter { it.first != CHARGING }) }
+
+    private fun startHeat(gpu: Boolean, answers: Map<String, Any>) {
+        val seconds = intent.getIntExtra("heat_seconds", heatMinutes * 60)
+        val sample = intent.getIntExtra("sample_ms", Runner.SAMPLE_MS)
+        heat.hide()
+        if (gpu) Runner.gpu(this, true, seconds, sample, intent.getIntExtra("gpu_width", Runner.GPU_WIDTH), answers) else Runner.heat(this, seconds, sample, answers)
+        wasRunning = null
+        refresh()
+    }
+
+    private fun closeHeat() { heat.hide(); showShell(); catchBack() }
+
+    /** Behind "Why?" on a result. Names no brand and no other app. */
+    private fun explainHeld() = sheet("Why is it held back?", null, {}, no = "Got it", gold = true) {
+        for (text in listOf(
+            "Nothing is wrong with your phone. Each brand decides how much speed an app gets. This can save battery and keep the phone cool.",
+            "Some phones give well-known benchmark apps more speed than other apps, so your score there can be higher.",
+            "VST Bench shows what it got under its own name.",
+        )) addView(words(16f, text = text).apply { setLineSpacing(0f, 1.2f) }, wide(top = dp(14)))
+    }
+
     private fun warn(doubts: List<Pair<String, String>>, go: () -> Unit) = sheet("This result may not be fair", "Start anyway", go) {
-        for ((what, why) in doubts) addView(LinearLayout(context).apply {
-            addView(icon(R.drawable.ic_warning, AMBER), LinearLayout.LayoutParams(dp(24), dp(24)))
-            addView(LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(words(17f, weight = 600, text = what))
-                addView(words(15f, GREY, text = why).apply { setLineSpacing(0f, 1.15f) })
-            }, part().apply { marginStart = dp(14) })
-        }, wide(top = dp(20)))
+        for ((what, why) in doubts) addView(doubt(what, why), wide(top = dp(20)))
     }
 
     private fun askToClear() = sheet("Delete all results?", "Delete", { closeSheet(); Runner.results(this).delete(); showResults() }) {
@@ -588,8 +705,8 @@ class MainActivity : Activity() {
         addView(words(16f, GREY, text = "All other results stay. This can't be undone.").apply { setLineSpacing(0f, 1.2f) }, wide(top = dp(8)))
     }
 
-    /** A panel from the bottom with a question. Cancel ([no]) is the main button, unless [main] makes it the action. */
-    private fun sheet(title: String, action: String?, go: () -> Unit, main: Boolean = false, no: String? = "Cancel", fill: LinearLayout.() -> Unit) {
+    /** A panel from the bottom with a question. Cancel ([no]) is the main button, unless [main] makes it the action. [gold]: the only button is amber. */
+    private fun sheet(title: String, action: String?, go: () -> Unit, main: Boolean = false, no: String? = "Cancel", gold: Boolean = false, fill: LinearLayout.() -> Unit) {
         updateSheet = null
         val r = dp(28).toFloat()
         val panel = LinearLayout(this).apply {
@@ -605,7 +722,7 @@ class MainActivity : Activity() {
                     return@apply addView(pill(action, main = true) { go() }, part(dp(60)))
                 }
                 if (action != null) addView(pill(action) { go() }, part(dp(60)).apply { marginEnd = dp(12) })
-                addView(pill(no, main = action != null) { closeSheet() }, part(dp(60)))
+                addView(pill(no, main = action != null || gold) { closeSheet() }, part(dp(60)))
             }, wide(top = dp(28)))
         }
         sheet.removeAllViews()
@@ -874,7 +991,7 @@ class MainActivity : Activity() {
 
     /** Home, the list and the bottom bar are hidden behind a test or a result, and stay where they were scrolled to. */
     private fun showShell() {
-        shell.visibility = if (Runner.running || detail.open || versus.open || select.open || about.open || community.open) View.GONE else View.VISIBLE
+        shell.visibility = if (Runner.running || detail.open || versus.open || select.open || about.open || community.open || speed.open || heat.open) View.GONE else View.VISIBLE
         if (detail.open) detail.view.visibility = if (send.open) View.GONE else View.VISIBLE
     }
 
@@ -883,7 +1000,7 @@ class MainActivity : Activity() {
     private fun refresh() {
         val running = Runner.running
         // Reading the sensors while a test runs would cost it a little speed.
-        if (running) { watched = true; run.update() } else headroom = phone.read().headroom ?: headroom
+        if (running) { watched = true; run.update() } else phone.read().let { headroom = it.headroom ?: headroom; if (heat.open) showHeat(it) }
         if (running == wasRunning) return
         wasRunning = running
         run.show(running)

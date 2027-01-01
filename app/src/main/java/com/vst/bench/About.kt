@@ -60,7 +60,8 @@ class AboutPage(private val activity: Activity, back: () -> Unit, updates: View,
         title("How it works")
         point("Fast is one thing, staying fast is another", "The short tests show the top speed. The heat tests run for 20 minutes and show how much the phone throttles.")
         point("1,000 points = Samsung ${Score.PHONE}", "2,000 points would be twice as fast. Every phone does exactly the same work.")
-        point("Power modes stay apart", "Normal shows everyday speed. Fastest shows what the phone can do in its highest mode.")
+        point("Power modes stay apart", "Fastest shows what the phone can do in its highest mode. Normal shows everyday speed. VST Bench shows how fast your phone can be, and how fast it lets you be.")
+        point(HELD, "Even in its fastest mode, the phone gave VST Bench less than 80% of its top speed. The chip can do more, so this one-core score isn\u2019t ranked.")
         point("The GPU test is classic 3D", "Our own scene with lights, shadows and light beams, drawn at the same size on every phone. It doesn't use ray tracing.")
 
         title("Send your result")

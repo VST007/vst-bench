@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       parts:
-        description: "Parts of the phone test: all, or some of: new update tests saved"
+        description: "Parts of the phone test: all, or some of: new send update tests saved"
         type: string
         default: all
       signed:
@@ -42,7 +42,7 @@ jobs:
   build:
     if: ${{ !inputs.signed }}
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 120
     env:
       PARTS: ${{ inputs.parts || 'all' }}
     steps:

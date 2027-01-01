@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import java.io.File
 import java.net.HttpURLConnection
+import java.net.UnknownHostException
 import kotlin.concurrent.thread
 
 /**
@@ -80,10 +81,15 @@ object Updater {
 
     private fun alive(mine: Int) = mine == turn && !Runner.running
 
-    private fun open(url: String): Releases.Answer =
+    /** Only for the phone test: another place for the list of phones. */
+    var phonesUrl: String? = null
+
+    private fun openPhones(opened: (HttpURLConnection) -> Unit = { connection = it }) = open(phonesUrl?.takeIf { BuildConfig.DEBUG } ?: BuildConfig.PHONES_URL, opened).stream.use { it.readBytes().decodeToString() }
+
+    private fun open(url: String, opened: (HttpURLConnection) -> Unit = { connection = it }): Releases.Answer =
         // Test builds carry their own pretend update, see android.yml.
         if (BuildConfig.DEBUG && url.startsWith(Releases.ASSET)) Releases.Answer(-1, app.assets.open(url.removePrefix(Releases.ASSET)))
-        else Releases.open(url) { connection = it }
+        else Releases.open(url, opened)
 
     /** Quiet: without internet there is simply no notice, and the next time the app opens it tries again. */
     fun checkOnceADay() {
@@ -101,9 +107,9 @@ object Updater {
             val text = runCatching { if (alive(mine)) open(BuildConfig.UPDATE_URL).stream.use { it.readBytes().decodeToString() } else null }.getOrNull()
             val release = text?.let(Releases::parse)
             // The phones that other people tested. Without them the last good list stays, and the check for updates counts anyway.
-            val phones = runCatching { if (alive(mine)) open(BuildConfig.PHONES_URL).stream.use { it.readBytes().decodeToString() } else null }.getOrNull()
+            val phones = runCatching { if (alive(mine)) openPhones() else null }.getOrNull()
             tell(mine) {
-                phones?.let { Community.save(app, it) }
+                if (phones != null && Community.save(app, phones) && refresh != Refresh.RUNNING) refresh = Refresh.NONE
                 checking = false
                 val wanted = answer == Answer.CHECKING // also a tap on the button during a check that ran by itself
                 if (release != null) prefs(app).edit().putLong("checked", System.currentTimeMillis()).apply()
@@ -115,6 +121,33 @@ object Updater {
                     if (wanted) answer = if (release == null) Answer.FAILED else Answer.NEWEST
                     if (release != null) { forget(); set(None) } else changed()
                 }
+            }
+        }
+    }
+
+    /** The button Refresh in Compare: only the list of phones. */
+    enum class Refresh { NONE, RUNNING, NO_INTERNET, FAILED }
+
+    var refresh = Refresh.NONE; private set
+    private var refreshTurn = 0
+    @Volatile private var refreshing: HttpURLConnection? = null
+
+    fun refreshPhones() {
+        if (Runner.running || refresh == Refresh.RUNNING) return
+        val mine = ++refreshTurn
+        refresh = Refresh.RUNNING
+        changed()
+        thread(name = "refresh") {
+            val answer = runCatching { openPhones { refreshing = it } }
+            main.post {
+                if (mine != refreshTurn) return@post
+                refreshing = null
+                refresh = when {
+                    answer.exceptionOrNull() is UnknownHostException -> Refresh.NO_INTERNET
+                    answer.getOrNull()?.let { Community.save(app, it) } == true -> Refresh.NONE
+                    else -> Refresh.FAILED // the old list stays
+                }
+                changed()
             }
         }
     }
@@ -154,6 +187,10 @@ object Updater {
     fun stop() {
         if (!::app.isInitialized) return
         cut()
+        refreshTurn++
+        refresh = Refresh.NONE
+        refreshing?.let { c -> thread { runCatching { c.disconnect() } } }
+        refreshing = null
         answer = Answer.NOT_ASKED
         (state as? Found)?.let { state = Available(it.release) }
         changed()

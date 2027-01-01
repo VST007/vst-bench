@@ -290,14 +290,17 @@ class Watch {
     struct Core { int looks = 0; std::vector<int> mhz; };
     std::map<int, Core> cores;
     int count = 0;
+    const int every, first;
 public:
+    explicit Watch(int every = 25, int first = 5) : every(every), first(first) {}
     // 50 times a second, and the speed twice a second: far too little work to change a score.
-    void look() {
+    int look() {
         int core = sched_getcpu();
-        if (core < 0) return;
+        if (core < 0) return core;
         Core &c = cores[core];
         c.looks++;
-        if (count++ % 25 == 5) if (int mhz = speed(core)) c.mhz.push_back(mhz);
+        if (count++ % every == first) if (int mhz = speed(core)) c.mhz.push_back(mhz);
+        return core;
     }
     std::vector<Spot> spots() {
         std::vector<Spot> all;
@@ -356,6 +359,30 @@ inline double run(int job, int threads, int millis, bool watchAll = false) {
     double sum = 0;
     for (double r : rates) sum += r;
     return sum;
+}
+
+// How fast a core runs for this app, before the CPU test: about a second of the math job on one core. Never a score.
+// Leaves out the first [skip] ms: a job often starts on a smaller core. Goes on for up to [most] ms until it was seen ENOUGH times on
+// one of the [fast] cores: on the OPPO a check once stayed on a middle core (1 Jan 2027).
+inline std::vector<Spot> check(int millis, int skip, const std::vector<int> &fast = {}, int most = 0) {
+    constexpr int ENOUGH = 8;
+    using Clock = std::chrono::steady_clock;
+    Watch watch(1, 0);
+    std::thread([&] {
+        auto work = make(3);
+        auto now = Clock::now(), look = now + std::chrono::milliseconds(skip), end = now + std::chrono::milliseconds(millis), last = now + std::chrono::milliseconds(most);
+        int seen = fast.empty() ? ENOUGH : 0;
+        while ((now < end || (seen < ENOUGH && now < last)) && !cancelled) {
+            if (work->unit() != ANSWERS[3]) return; // the test itself says what is wrong
+            now = Clock::now();
+            if (now >= look) {
+                int core = watch.look();
+                if (std::find(fast.begin(), fast.end(), core) != fast.end()) seen++;
+                look = now + std::chrono::milliseconds(50);
+            }
+        }
+    }).join();
+    return watch.spots();
 }
 
 } // namespace bench

@@ -74,13 +74,16 @@ fun suggest(r: JSONObject): Mode? {
  */
 const val LIGHT_EXPLAINS = 60
 
-/** What to do about a slow run. [percent]: of the top speed of its core. [checks]: what may have caused it, and what helps. [settings]: a setting can help. */
-class Slow(val percent: Int, val about: String, val checks: List<Pair<String, String>>, val settings: Boolean) {
+/**
+ * What to do about a slow run. [percent]: of the top speed of its core. [checks]: what may have caused it, and what helps.
+ * [settings]: a setting can help. [byPhone]: nothing is left to check, so the phone itself holds the app back (HELD).
+ */
+class Slow(val percent: Int, val about: String, val checks: List<Pair<String, String>>, val settings: Boolean, val byPhone: Boolean = false) {
     val title get() = "Your phone ran at $percent% of its speed"
 }
 
 private fun saver(r: JSONObject) = r.optJSONObject("phone")?.optBoolean("battery_saver") == true
-private fun percent(s: CoreSpeed) = (100 * s.real / s.most).roundToInt().coerceAtMost(if (s.held) 79 else 100)
+fun percent(s: CoreSpeed) = (100 * s.real / s.most).roundToInt().coerceAtMost(if (s.held) 79 else 100)
 
 fun lightIsSlower(brand: Brand) = "Light mode is slower. Test in ${nameOnPhone(brand, Mode.NORMAL) ?: "Normal"} mode for the ranking."
 
@@ -97,9 +100,9 @@ fun slow(r: JSONObject): Slow? {
     val warned = listOfNotNull(start, r.optJSONObject("after_test")).any { it.optInt("thermal_status") > 0 }
     val powerMode = when {
         mode == brand.fastest || brand == Brand.PIXEL -> null
-        brand == Brand.SAMSUNG -> "Choose Standard instead of Light in Settings > Device care > Performance."
-        brand == Brand.OPPO -> "Turn on High performance mode in Battery."
-        brand == Brand.XIAOMI -> "Turn on Ultimate mode in Battery."
+        brand == Brand.SAMSUNG -> "Choose Standard instead of Light in Settings > Device care > Performance, then tap Test again."
+        brand == Brand.OPPO -> "Turn on High performance mode in Battery, then tap Test again."
+        brand == Brand.XIAOMI -> "Turn on Ultimate mode in Battery, then tap Test again."
         else -> "Choose the fastest one, if your phone has more than one."
     }
     val checks = listOfNotNull(
@@ -115,9 +118,15 @@ fun slow(r: JSONObject): Slow? {
     val ran = "One core ran at ${ghz(speed.real)} of ${ghz(speed.most)} GHz."
     if (checks.isNotEmpty()) return Slow(percent, ran + (if (mode == Mode.LIGHT) " That is much slower than Light mode explains." else "") + " What to check:", checks, saver(r) || powerMode != null)
     if (battery == null) return Slow(percent, "$ran Close other apps, wait a few minutes and test again.", checks, false)
-    val cool = "Your phone was cool (%.1f °C)".format(Locale.US, battery) + if (brand == Brand.PIXEL) "." else " and in its fastest mode."
-    return Slow(percent, "$ran $cool The phone itself limits the speed. You can look in the Battery settings.", checks, true)
+    val gave = "our phone gave VST Bench only ${ghz(speed.real)} of ${ghz(speed.most)} GHz, $percent% of its top speed. The chip can do more, so this score isn\u2019t ranked."
+    return Slow(percent, if (brand == Brand.PIXEL) "Y$gave" else "Even in its fastest mode, y$gave", checks, false, byPhone = true)
 }
+
+/** The label of such a score, also in Compare. */
+const val HELD = "Held back by the phone"
+
+/** The phone itself held back the one-core score, and by how much: 71 (%). Null: it didn't, or something else may have. */
+fun heldByPhone(r: JSONObject): Int? = slow(r)?.takeIf { it.byPhone }?.percent
 
 /** From this battery temperature on, a phone counts as warm before a test. */
 const val WARM = 33.0
@@ -181,7 +190,7 @@ class Hood(val rows: List<Pair<String, String>>, val heads: Pair<String, String>
 
 private fun JSONArray?.objects() = if (this == null) listOf() else (0 until length()).mapNotNull { optJSONObject(it) }
 private fun JSONArray.numbers() = List(length()) { optDouble(it) }
-private fun ghz(mhz: Double) = "%.1f".format(Locale.US, mhz / 1000)
+fun ghz(mhz: Double) = "%.1f".format(Locale.US, mhz / 1000)
 
 fun underTheHood(r: JSONObject): Hood {
     val samples = r.optJSONArray("samples").objects()

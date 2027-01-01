@@ -66,6 +66,26 @@ class CommunityTest {
         assertEquals(Triple("CPU heat", "60%", "800 peak, 480 after. 3 people"), mixed.rows[2])
     }
 
+    /** The list of 1 Jan 2027 with both Motorolas: 71% and 75% of their top speed in their fastest mode. */
+    @Test fun heldBackPhonesAreNotRanked() {
+        val motorola = list.replace("\"phones\":[", """"steps":{"Motorola":["Do this. ","",5,"Then that."],"x":[],"y":"no"},"phones":[
+            {"name":"Motorola Signature","maker":"motorola","model":"motorola signature","normal":{"one":{"best":550,"low":550,"people":1,"core":59,"ghz":[2.2,3.8]}},"high":{"one":{"best":704,"low":704,"people":1,"core":75,"ghz":[2.8,3.8]},"all":{"best":804,"low":804,"people":1}}},
+            {"name":"Motorola Signature 27","maker":"motorola","model":"motorola signature 27","high":{"one":{"best":886,"low":886,"people":1,"core":71,"ghz":[3.6,5.0]},"all":{"best":1089,"low":1089,"people":1}}},""")
+        val all = Community.parse(motorola)!!
+        fun held(kind: Kind, fastest: Boolean) = ranked(all.filter { held(it, kind, fastest) }, kind, fastest).map { it.name to heldPercent(it, kind, fastest) }
+        assertEquals(listOf("Motorola Signature 27" to 71, "Motorola Signature" to 75), held(Kind.ONE, true))
+        for (k in Kind.entries - Kind.ONE) assertTrue(held(k, true).isEmpty())
+        assertTrue(held(Kind.ONE, false).isEmpty()) // many phones are capped in their normal mode
+        assertTrue(Phones.TESTED.none { held(it, Kind.ONE, true) })
+        assertNull(better(all[0], Phones.TESTED[0], Kind.ONE, true))
+        assertEquals(1, better(all[0], Phones.TESTED[0], Kind.ALL, true))
+        val parts = modeParts(all[0])
+        assertNull(parts[0].warning)
+        assertTrue(parts[1].warning!!.startsWith("Held back by the phone"))
+        assertEquals(mapOf("motorola" to listOf("Do this.", "5", "Then that.")), Community.parseSteps(motorola))
+        for (none in listOf(list, "", "[]", list.replace("\"phones\"", "\"steps\":3,\"phones\""))) assertTrue(Community.parseSteps(none).isEmpty())
+    }
+
     @Test fun aBadListIsNeverUsed() {
         for (bad in listOf("", "<html>", "{}", list.replace("\"format\":1", "\"format\":2"))) assertNull(Community.parse(bad))
         assertEquals(listOf("Confirmed"), Community.parse(list.replace("version 2", "version 3"))!!.map { it.name }) // only its GPU heat test: the CPU scores are for another 1,000 mark

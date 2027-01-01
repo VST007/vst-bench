@@ -19,13 +19,22 @@ Java_com_vst_bench_Native_coreSpeeds(JNIEnv *env, jobject) {
     return a;
 }
 
-extern "C" JNIEXPORT jintArray JNICALL
-Java_com_vst_bench_Native_ranOn(JNIEnv *env, jobject) {
+static jintArray spots(JNIEnv *env, const std::vector<bench::Spot> &all) {
     std::vector<jint> v;
-    for (auto &s : bench::ranOn) v.insert(v.end(), {s.core, s.looks, s.mhz});
+    for (auto &s : all) v.insert(v.end(), {s.core, s.looks, s.mhz});
     jintArray a = env->NewIntArray(jsize(v.size()));
     env->SetIntArrayRegion(a, 0, jsize(v.size()), v.data());
     return a;
+}
+
+extern "C" JNIEXPORT jintArray JNICALL
+Java_com_vst_bench_Native_ranOn(JNIEnv *env, jobject) { return spots(env, bench::ranOn); }
+
+extern "C" JNIEXPORT jintArray JNICALL
+Java_com_vst_bench_Native_check(JNIEnv *env, jobject, jint millis, jint skip, jintArray fast, jint most) {
+    std::vector<jint> f(env->GetArrayLength(fast));
+    env->GetIntArrayRegion(fast, 0, jsize(f.size()), f.data());
+    return spots(env, bench::check(millis, skip, {f.begin(), f.end()}, most));
 }
 
 extern "C" JNIEXPORT void JNICALL

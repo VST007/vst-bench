@@ -10,9 +10,9 @@ enum class By(val title: String) { YOU("Your phone"), VST("Tested by VST"), COMM
 
 /**
  * A main score. [note]: the usual range, or who sent it. [core]: how much of its top speed the core reached in the one-core test,
- * in %, and [ghz] says it in words. [confirmed]: false for a score from the community that no second person got yet.
+ * in %, and [ghz] says it in words. [held]: the same, but only on the user's own phone and when the phone itself held it back. [confirmed]: false for a score from the community that no second person got yet.
  */
-data class Speed(val best: Int, val note: String, val core: Int? = null, val ghz: String? = null, val confirmed: Boolean = true)
+data class Speed(val best: Int, val note: String, val core: Int? = null, val ghz: String? = null, val confirmed: Boolean = true, val held: Int? = null)
 
 /** A heat run of 20 minutes. Without [after] and [keeps] the run was cut off, and [stopped] says how. */
 data class Kept(val peak: Int, val after: Int? = null, val keeps: Int? = null, val stopped: String? = null, val note: String? = null, val confirmed: Boolean = true)

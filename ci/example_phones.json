@@ -87,6 +87,72 @@
    }
   },
   {
+   "name": "Motorola Signature",
+   "maker": "motorola",
+   "model": "motorola signature",
+   "normal": {
+    "one": {
+     "best": 550,
+     "low": 550,
+     "people": 1,
+     "core": 59,
+     "ghz": [
+      2.2,
+      3.8
+     ]
+    },
+    "all": {
+     "best": 865,
+     "low": 865,
+     "people": 1
+    },
+    "gpu": {
+     "best": 728,
+     "low": 728,
+     "people": 1
+    }
+   },
+   "high": {
+    "one": {
+     "best": 704,
+     "low": 704,
+     "people": 1,
+     "core": 75,
+     "ghz": [
+      2.8,
+      3.8
+     ]
+    },
+    "all": {
+     "best": 804,
+     "low": 804,
+     "people": 1
+    }
+   }
+  },
+  {
+   "name": "Motorola Signature 27",
+   "maker": "motorola",
+   "model": "motorola signature 27",
+   "high": {
+    "one": {
+     "best": 886,
+     "low": 886,
+     "people": 1,
+     "core": 71,
+     "ghz": [
+      3.6,
+      5.0
+     ]
+    },
+    "all": {
+     "best": 1089,
+     "low": 1089,
+     "people": 1
+    }
+   }
+  },
+  {
    "name": "Example phone",
    "maker": "example",
    "model": "EX-1",

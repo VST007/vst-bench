@@ -7,7 +7,7 @@ VST Bench has no accounts, no ads and no analytics. No results and no details of
 Without a tap, only GitHub. Like any website you open, it sees your phone's IP address and which file was asked for.
 
 - **Is there a newer version?** `github.com` and its download server, at most once a day when you open the app, or when you tap "Check for updates". You can turn the daily check off on the About page.
-- **The list of tested phones:** `raw.githubusercontent.com`, together with that check.
+- **The list of tested phones:** `raw.githubusercontent.com`, together with that check, or when you tap Refresh in Compare.
 - **An update:** your browser downloads it from `github.com`, only after you tap Update.
 - **Sending a result:** VST's helper on Cloudflare, only after you tap Send. See below.
 

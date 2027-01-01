@@ -55,6 +55,23 @@ class SendTest {
         assertEquals("Case: On\nPlace: Somewhere else", Send.text(Send.rows(heat().put(CASE, "on").put(PLACE, "other"), "X", 8.0, NUMBER)).lines().filter { it.startsWith("Case") || it.startsWith("Place") }.joinToString("\n"))
     }
 
+    /** From 0.9.11 on a heat test asks before the start. Older ones have no ticks and are asked when they are sent. */
+    @Test fun aHeatTestNeedsBothTicksAndNoCharger() {
+        fun ready(caseOff: Boolean, table: Boolean, charging: Boolean = false) = heat().also { r ->
+            r.remove(CASE); r.remove(PLACE)
+            for ((key, value) in Ready.answers(caseOff, table)) r.put(key, value)
+            r.getJSONObject("before").put("charging", charging)
+        }
+        assertNull(Send.problem(ready(true, true)))
+        assertFalse(Send.asksPlace(ready(true, true))) // not asked twice
+        assertEquals(rows, Send.rows(ready(true, true), "Samsung S26 Ultra", 11.0, NUMBER)) // no new line: the helper would refuse it
+        for (r in listOf(ready(false, true), ready(true, false), ready(false, false), ready(true, true, charging = true))) assertTrue(Send.problem(r)!!.startsWith("This result is only for you."))
+        assertEquals(false to true, ready(false, true).run { getBoolean(Ready.CASE_OFF) to getBoolean(Ready.ON_TABLE) })
+        assertFalse(ready(false, true).has(CASE))
+        assertNull(Send.problem(heat()))
+        assertNull(Send.problem(heat().also { it.getJSONObject("before").put("charging", true) }))
+    }
+
     @Test fun theAppNumberIsRandom() {
         val many = List(200) { Send.newNumber() }
         assertTrue(many.all { it.matches(Regex("[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}")) } && many.toSet().size == 200)

@@ -29,7 +29,8 @@ fun modeParts(e: Entry): List<ModePart> = listOf(Mode.NORMAL, Mode.HIGH, Mode.LI
         m.label + (nameOnPhone(e.brand, m)?.let { " ($it)" } ?: ""),
         listOfNotNull(same, "Not ranked".takeIf { m == Mode.LIGHT }).joinToString(". ") + if (m == Mode.LIGHT) "." else "",
         rows,
-        "Much slower than Light mode explains. Something else held this phone back too, so it can probably do more.".takeIf { m == Mode.LIGHT && (one?.core ?: 100) < LIGHT_EXPLAINS },
+        "Much slower than Light mode explains. Something else held this phone back too, so it can probably do more.".takeIf { m == Mode.LIGHT && (one?.core ?: 100) < LIGHT_EXPLAINS }
+            ?: "$HELD: less than 80% of its top speed, even in its fastest mode. The one-core score isn\u2019t ranked.".takeIf { m == e.brand.fastest && held(e, Kind.ONE, true) },
     )
 }
 

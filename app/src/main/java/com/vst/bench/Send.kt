@@ -49,6 +49,7 @@ object Send {
         Score.isHeat(r.optString("test")) && r.short() -> 
             "Only 20-minute heat tests can be sent. After ${long(r.planned())} the phone isn\u2019t fully hot yet, so it would look better than it is. " +
                 "The 1-minute tests measure speed, not heat, so they can always be sent."
+        Ready.missing(r) -> "This result is only for you. To send a heat test, take the case off, lay the phone flat on a table and unplug it, and tick both before the start."
         mode(r).let { it == null || it == Mode.UNSURE } -> "To send this result, set its power mode first."
         else -> null
     }

@@ -83,7 +83,8 @@ object Runner {
         check(fresh.renameTo(file)) { "the file couldn't be replaced" }
     }
 
-    fun cpu(context: Context, jobMs: Int = 5000) = start(context, "cpu") { _, result ->
+    /** [first]: the temperatures from before the speed check, which heats the chip. */
+    fun cpu(context: Context, jobMs: Int = 5000, first: Phone.Reading? = null) = start(context, "cpu", first = first) { _, result ->
         val total = 2f * Score.JOBS.size
         val ran = JSONArray()
         for ((name, threads, reference) in listOf(
@@ -103,7 +104,8 @@ object Runner {
         }
     }
 
-    fun heat(context: Context, seconds: Int = HEAT_SECONDS, sampleMs: Int = SAMPLE_MS) = start(context, "heat") { phone, result ->
+    /** [ready]: what the user said before the start (Ready.kt), saved with the result. */
+    fun heat(context: Context, seconds: Int = HEAT_SECONDS, sampleMs: Int = SAMPLE_MS, ready: Map<String, Any> = mapOf()) = start(context, "heat", ready) { phone, result ->
         val speeds = mutableListOf<IntArray>() // of every core, once for every job
         measure(phone, result, seconds, sampleMs, Score.ALL_CORES, { row ->
             row.put("work_mhz", JSONArray(List(Phone.CORES) { core -> speeds.map { it[core] }.filter { it > 0 }.let { if (it.isEmpty()) 0 else it.average().roundToInt() } }))
@@ -114,8 +116,8 @@ object Runner {
     }
 
     /** One scene for both GPU tests. Every phone draws 2560x1440; only the emulator uses a smaller width. */
-    fun gpu(context: Context, heat: Boolean, seconds: Int = if (heat) HEAT_SECONDS else GPU_SECONDS, sampleMs: Int = SAMPLE_MS, width: Int = GPU_WIDTH) =
-        start(context, if (heat) "gpu_heat" else "gpu") { phone, result ->
+    fun gpu(context: Context, heat: Boolean, seconds: Int = if (heat) HEAT_SECONDS else GPU_SECONDS, sampleMs: Int = SAMPLE_MS, width: Int = GPU_WIDTH, ready: Map<String, Any> = mapOf()) =
+        start(context, if (heat) "gpu_heat" else "gpu", ready) { phone, result ->
             val height = width * 9 / 16
             result.put("width", width).put("height", height)
             step = "Building the 3D scene"
@@ -199,7 +201,7 @@ object Runner {
         return rate
     }
 
-    private fun start(context: Context, test: String, body: (Phone, JSONObject) -> Unit) {
+    private fun start(context: Context, test: String, more: Map<String, Any> = mapOf(), first: Phone.Reading? = null, body: (Phone, JSONObject) -> Unit) {
         if (running) return
         recover(context)
         this.test = test
@@ -210,10 +212,11 @@ object Runner {
         journal = unfinished(app).also { it.delete() }
         Thread({
             val phone = Phone(app)
-            val start = phone.read().also { before = it }
+            val start = (first ?: phone.read()).also { before = it }
             val result = JSONObject().put("test", test).put("app", BuildConfig.VERSION_NAME.substringBefore('-')).put("reference", Score.reference(test))
                 .apply { if (!Score.isGpu(test)) put("jobs", Score.JOBS_VERSION) }
                 .put("time", System.currentTimeMillis()).put("phone", phone.json()).put("before", start.json())
+                .apply { for ((key, value) in more) put(key, value) }
             try {
                 body(phone, result)
                 result.put("ended", "complete")

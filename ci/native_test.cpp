@@ -40,6 +40,21 @@ int main(int argc, char **) {
         std::thread slower([&] { std::this_thread::sleep_for(std::chrono::milliseconds(1000)); set(0, 1000000); });
         double r = run(3, 3, 2000, true); // reads at 0.25, 0.75, 1.25 and 1.75 seconds
         slower.join();
+        // The speed check leaves out its first 0.3 seconds.
+        for (int c = 0; c < int(std::thread::hardware_concurrency()); c++) set(c, 1000000);
+        std::thread faster([&] { std::this_thread::sleep_for(std::chrono::milliseconds(150)); for (int c = 0; c < int(std::thread::hardware_concurrency()); c++) set(c, 4000000); });
+        auto seen = check(1000, 300);
+        faster.join();
+        int looks = 0; bool fast = true;
+        for (auto &s : seen) { looks += s.looks; fast &= s.mhz == 4000; }
+        printf("speed check: %d looks %s\n", looks, fast && looks >= 8 && looks <= 15 ? "ok" : "WRONG");
+        ok &= fast && looks >= 8 && looks <= 15;
+        // It waits for a fast core, but not forever. With every core fast it ends on time.
+        auto took = [&](const std::vector<int> &fast) { auto t = std::chrono::steady_clock::now(); check(1000, 300, fast, 2000); return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(); };
+        std::vector<int> every; for (int c = 0; c < 1024; c++) every.push_back(c);
+        double never = took({5000}), always = took(every);
+        printf("speed check: %.1f s without a fast core, %.1f s with one %s\n", never, always, never > 1.9 && never < 2.5 && always < 1.5 ? "ok" : "WRONG");
+        ok &= never > 1.9 && never < 2.5 && always < 1.5;
         std::filesystem::remove_all(dir);
         bool right = r > 0 && coreSpeeds == std::vector<int>{2000, 1000, 0};
         printf("core speeds %d %d %d %s\n", coreSpeeds[0], coreSpeeds[1], coreSpeeds[2], right ? "ok" : "WRONG");

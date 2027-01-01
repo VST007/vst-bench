@@ -13,18 +13,30 @@ object Community {
     /** Always empty until VST approves a first phone. */
     var phones = listOf<Entry>(); private set
 
+    /** What helps on phones of a maker, for the speed check before the CPU test. Empty for most: the app knows the big ones itself. */
+    var steps = mapOf<String, List<String>>(); private set
+    /** When this list came from the internet, or null when there is none yet. */
+    var updated: Long? = null; private set
+
     /** Two people agree when their scores are at most this far apart. The same rule is in ci/check_sent.py. */
     const val APART = 0.05
     private const val MOST = 200_000 // characters. The real list is far smaller
 
     private fun file(context: Context) = File(context.filesDir, "phones.json")
 
-    fun open(context: Context) { phones = runCatching { parse(file(context).readText()) }.getOrNull() ?: listOf() }
+    fun open(context: Context) {
+        val text = runCatching { file(context).readText() }.getOrNull() ?: ""
+        phones = parse(text) ?: listOf()
+        steps = parseSteps(text)
+        updated = file(context).lastModified().takeIf { it > 0 }
+    }
 
     /** Keeps a new list, but only one that can be read. Else the last good one stays. */
     fun save(context: Context, text: String): Boolean {
         val found = parse(text) ?: return false
         phones = found
+        steps = parseSteps(text)
+        updated = System.currentTimeMillis()
         runCatching { file(context).writeText(text) }
         return true
     }
@@ -48,6 +60,15 @@ object Community {
             e.takeIf { name.isNotEmpty() && Kind.entries.any { k -> Mode.entries.any { m -> k.has(e, m) } } }
         }
     }.getOrNull()
+
+    /** "steps": {"motorola": ["Do this.", "Then that."]}. Versions before 0.9.11 don't read it. At most three short ones. */
+    fun parseSteps(text: String): Map<String, List<String>> = runCatching {
+        val all = JSONObject(text).optJSONObject("steps") ?: return mapOf()
+        all.keys().asSequence().associate { maker ->
+            val some = all.optJSONArray(maker)
+            maker.lowercase(Locale.US) to (0 until (some?.length() ?: 0)).map { some!!.optString(it).trim().take(160) }.filter { it.isNotEmpty() }.take(3)
+        }.filterValues { it.isNotEmpty() }
+    }.getOrDefault(mapOf())
 
     private fun scores(o: JSONObject?, cpu: Boolean, gpu: Boolean): Scores {
         fun part(name: String, on: Boolean) = o?.optJSONObject(name)?.takeIf { on && it.optInt("people") >= 1 }

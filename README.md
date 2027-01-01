@@ -54,19 +54,27 @@ Some phones hold back their speed in their normal mode. Turn on the fastest mode
 - **Samsung:** Standard is already the fastest
 - **Pixel:** has only one mode
 
-The app asks for the mode after every test and keeps normal and fastest results apart.
+Before the CPU test the app checks how much of its top speed your phone gives it. Under 80% it says what helps, and checks again when you come back.
+
+The app asks for the mode after every test and keeps fastest and normal results apart:
+
+- **Fastest:** what the phone can do in its highest mode. This is the main ranking.
+- **Normal:** everyday speed, what most of your other apps get.
+- **Held back by the phone:** even in its fastest mode, the phone gave VST Bench less than 80% of its top speed. The chip can do more, so the one-core score isn't ranked.
+
+VST Bench shows how fast your phone can be, and how fast it lets you be.
 
 ## For a fair result
 
 **Don't test right after installing.** Wait a few minutes, close all apps, turn on airplane mode, then test. Right after an install a phone still works in the background.
 
-Start with a cool phone, over 50% battery and no charger. Take off the case, lay it on a bare table and don't use it during the test.
+Start with a cool phone, over 50% battery and no charger. Take off the case, lay it on a bare table and don't use it during the test. The app asks for this before every heat test. You can start without it, but then the result can't be sent.
 
 Heat tests make the phone hot. The app stops a test at 50 °C battery temperature, when Android reports an emergency heat level, or under 10% battery.
 
 ## What else is in it
 
-- **Compare:** your phone next to the phones tested by VST and phones from the community, in normal and fastest mode.
+- **Compare:** your phone next to the phones tested by VST and phones from the community, in fastest and normal mode. Refresh gets the newest list.
 - **Slow result?** The app says how much of its speed your phone reached, what to check, and how much faster the next run was.
 - **Your runs:** compare your own results, for example before and after an update.
 - **Under the hood:** core speeds, heat warnings, battery used and the score per job.

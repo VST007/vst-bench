@@ -34,7 +34,7 @@ class HoodTest {
         val more = slow(a24())!!
         assertEquals("Your phone ran at 41% of its speed", more.title)
         assertEquals("One core ran at 0.9 of 2.2 GHz. That is much slower than Light mode explains. What to check:", more.about)
-        assertEquals(listOf("Power mode" to "Choose Standard instead of Light in Settings > Device care > Performance.", "Heat" to "It started warm (36.1 °C). Let it cool down first."), more.checks)
+        assertEquals(listOf("Power mode" to "Choose Standard instead of Light in Settings > Device care > Performance, then tap Test again.", "Heat" to "It started warm (36.1 °C). Let it cool down first."), more.checks)
         assertEquals("Battery saver" to "It was on. Turn it off.", slow(saver(a24()))!!.checks.first())
         assertNull(slow(s25(4470, "normal")))
     }
@@ -49,8 +49,8 @@ class HoodTest {
 
     @Test fun theSameRuleForAllBrands() {
         fun checks(r: JSONObject) = slow(r)!!.checks
-        assertEquals(listOf("Power mode" to "Turn on High performance mode in Battery."), checks(with("OPPO", 2488, "normal", 25.0)))
-        assertEquals(listOf("Power mode" to "Turn on Ultimate mode in Battery."), checks(with("Xiaomi", 2880, "normal", 25.0)))
+        assertEquals(listOf("Power mode" to "Turn on High performance mode in Battery, then tap Test again."), checks(with("OPPO", 2488, "normal", 25.0)))
+        assertEquals(listOf("Power mode" to "Turn on Ultimate mode in Battery, then tap Test again."), checks(with("Xiaomi", 2880, "normal", 25.0)))
         assertEquals(listOf("Power mode" to "Choose the fastest one, if your phone has more than one.", "Battery" to "It was at 41%. Some phones slow down under 50%."), checks(with("Sony", 2880, "normal", 25.0, 41)))
         assertEquals(listOf("Heat"), checks(with("Google", 2880, "normal", 35.0, model = "Pixel 10 Pro")).map { it.first })
     }
@@ -58,10 +58,22 @@ class HoodTest {
     /** The OPPO Find X9 Ultra of a viewer: High performance mode, 28.6 °C, and still 53%. */
     @Test fun heatIsNotBlamedOnACoolPhone() {
         val oppo = slow(with("OPPO", 2440, "high", 28.6))!!
-        assertEquals("One core ran at 2.4 of 4.6 GHz. Your phone was cool (28.6 °C) and in its fastest mode. The phone itself limits the speed. You can look in the Battery settings.", oppo.about)
-        assertTrue(oppo.checks.isEmpty() && oppo.settings)
+        assertEquals("Even in its fastest mode, your phone gave VST Bench only 2.4 of 4.6 GHz, 53% of its top speed. The chip can do more, so this score isn\u2019t ranked.", oppo.about)
+        assertTrue(oppo.checks.isEmpty() && oppo.byPhone)
         assertEquals("The phone gave a heat warning. Let it cool down first.", slow(with("OPPO", 2440, "high", 28.6).put("after_test", JSONObject("""{"thermal_status":2}""")))!!.checks.single().second)
         assertTrue(slow(run("OPPO", 2440).put(POWER_MODE, "high"))!!.about.endsWith("Close other apps, wait a few minutes and test again."))
+    }
+
+    /** The label is only for a phone in its fastest mode, cool, with enough battery. Anything else has something to check first. */
+    @Test fun onlyThePhoneItselfGetsTheLabel() {
+        fun signature(mode: String, battery: Double = 28.0, level: Int = 80, mhz: Int = 3570) = with("motorola", mhz, mode, battery, level).also { it.getJSONObject("phone").put("max_mhz", org.json.JSONArray(listOf(3600, 5000))) }
+        assertEquals(71, heldByPhone(signature("high")))
+        assertTrue(slow(signature("high"))!!.about.contains("only 3.6 of 5.0 GHz, 71% of its top speed"))
+        for (r in listOf(signature("normal"), signature("high", battery = 35.0), signature("high", level = 41), saver(signature("high")), signature("high", mhz = 4300))) assertNull(heldByPhone(r))
+        assertTrue(slow(signature("high", battery = 35.0))!!.checks.isNotEmpty())
+        assertNull(heldByPhone(with("OPPO", 4250, "high", 28.0))) // 92%: High performance on the OPPO
+        assertNull(heldByPhone(with("OPPO", 2450, "normal", 28.0)))
+        assertTrue(slow(with("Google", 2880, "normal", 25.0, model = "Pixel 10 Pro"))!!.about.startsWith("Your phone gave VST Bench only")) // it has one mode only
     }
 
     @Test fun theNextRunShowsTheDifference() {

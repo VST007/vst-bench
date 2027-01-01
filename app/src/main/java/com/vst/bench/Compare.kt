@@ -14,6 +14,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import org.json.JSONObject
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -74,10 +75,12 @@ fun own(name: String, all: List<JSONObject>, run: JSONObject? = null, maker: Bra
     fun coolest(v: List<JSONObject>) = v.minByOrNull { it.optJSONObject("before")?.optDouble("battery_c", 99.0) ?: 99.0 }
     val yours = run?.let { "your run of " + SimpleDateFormat("d MMM, HH:mm", Locale.US).format(Date(it.getLong("time"))) }
 
+    fun held(r: JSONObject, k: Kind) = if (k == Kind.ONE) heldByPhone(r) else null
     fun speed(k: Kind, m: Mode): Speed? {
-        picked(k)?.takeIf { mode(it) == m }?.let { return Speed(score(it, k), yours!!.replaceFirstChar(Char::uppercase)) }
-        val scores = of(k, m).map { score(it, k) }.ifEmpty { return null }
-        return Speed(scores.max(), if (scores.size == 1) "1 run" else "${scores.size} runs, ${range(scores)}")
+        picked(k)?.takeIf { mode(it) == m }?.let { return Speed(score(it, k), yours!!.replaceFirstChar(Char::uppercase), held = held(it, k)) }
+        val some = of(k, m).ifEmpty { return null }
+        val scores = some.map { score(it, k) }
+        return Speed(scores.max(), if (scores.size == 1) "1 run" else "${scores.size} runs, ${range(scores)}", held = held(some.maxBy { score(it, k) }, k))
     }
     fun kept(k: Kind, m: Mode): Kept? {
         val r = picked(k)?.takeIf { mode(it) == m } ?: coolest(of(k, m)) ?: return null
@@ -118,8 +121,33 @@ fun confirmed(e: Entry, kind: Kind, fastest: Boolean) = kind.speed(e, fastest)?.
 fun ranked(phones: List<Entry>, kind: Kind, fastest: Boolean) =
     phones.sortedWith(compareByDescending<Entry> { when (confirmed(it, kind, fastest)) { true -> 2; false -> 1; null -> 0 } }.thenByDescending { kind.speed(it, fastest)?.best ?: kind.kept(it, fastest)?.let { k -> k.keeps ?: -1 } ?: -2 })
 
+/**
+ * Is this one-core score held back by the phone? Then it isn't ranked. Only in the list of fastest modes: in their normal mode many
+ * phones are capped. A phone from the community is, when its core stayed under 80%. For the user's own phone its result decides (heldByPhone).
+ */
+fun held(e: Entry, kind: Kind, fastest: Boolean) = heldPercent(e, kind, fastest) != null
+fun heldPercent(e: Entry, kind: Kind, fastest: Boolean): Int? = if (kind != Kind.ONE || !fastest) null
+    else kind.speed(e, true)?.let { s -> s.held ?: s.core?.takeIf { e.by == By.COMMUNITY && it < 80 } }
+
+/** "8% faster than the Samsung S25 Ultra", for the all-cores score next to the one in Compare. Null: not faster. Under 2% two runs of one phone differ too. */
+fun fasterThanMark(r: JSONObject): String? {
+    val mark = Phones.TESTED.first { it.name == "Samsung ${Score.PHONE}" }
+    val best = mark.normal.all!!.best
+    val score = r.optInt("all_cores")
+    if (oldCpu(r) || score < 1.02 * best) return null
+    return "${Math.round(100.0 * (score - best) / best)}% faster than the ${mark.name}"
+}
+
+/** When the list of phones came, for people: today, 02:40. */
+fun listTime(at: Long, now: Long): String {
+    fun day(t: Long, back: Int = 0) = Calendar.getInstance().apply { timeInMillis = t; add(Calendar.DAY_OF_YEAR, -back) }.let { it[Calendar.YEAR] to it[Calendar.DAY_OF_YEAR] }
+    val day = when (day(at)) { day(now) -> "today"; day(now, 1) -> "yesterday"; else -> SimpleDateFormat("d MMM", Locale.US).format(Date(at)) }
+    return "$day, " + SimpleDateFormat("HH:mm", Locale.US).format(Date(at))
+}
+
 /** Which of two phones is clearly better: 0, 1 or null. Differences this small also happen between two runs of one phone. */
 fun better(a: Entry, b: Entry, kind: Kind, fastest: Boolean): Int? {
+    if (held(a, kind, fastest) || held(b, kind, fastest)) return null // not ranked
     if (kind.heat) {
         val x = kind.kept(a, fastest)?.keeps ?: return null
         val y = kind.kept(b, fastest)?.keeps ?: return null
@@ -169,7 +197,7 @@ class Choice(activity: Activity, label: String, options: List<Pair<String, Strin
 }
 
 private fun modeChoice(activity: Activity, pick: (Boolean) -> Unit) =
-    Choice(activity, "Power mode", listOf("Normal" to "Normal power mode", "Fastest" to "Fastest power mode")) { pick(it == 1) }
+    Choice(activity, "Power mode", listOf("Fastest" to "Fastest power mode", "Normal" to "Normal power mode")) { pick(it == 0) }
 
 /** This phone's own results next to the tested phones. */
 @SuppressLint("SetTextI18n") // a test app, in English only
@@ -184,7 +212,8 @@ class ComparePage(private val activity: Activity, private val two: () -> Unit, p
     private val modes = modeChoice(activity) { fastest = it; pick(kind) }
     private var you = Entry("", By.YOU, Brand.OTHER)
     private var kind = Kind.GPU_HEAT
-    var fastest = false; private set // the normal modes until the user changes it
+    var fastest = true; private set // until the user changes it
+    private var drawn: Any? = null
 
     val view = ScrollView(activity).apply {
         addView(LinearLayout(activity).apply {
@@ -210,7 +239,7 @@ class ComparePage(private val activity: Activity, private val two: () -> Unit, p
     /** [run]: the one result this is about. Its mode is then the one that shows. */
     fun show(you: Entry, kind: Kind? = null, run: JSONObject? = null) {
         this.you = you
-        if (kind != null && run != null) fastest = you.brand.fastest == Mode.HIGH && mode(run) == Mode.HIGH
+        if (kind != null && run != null) fastest = mode(run) == you.brand.fastest
         pick(kind ?: this.kind)
         if (kind != null) view.scrollTo(0, 0)
     }
@@ -219,26 +248,58 @@ class ComparePage(private val activity: Activity, private val two: () -> Unit, p
         kind = k
         speedChoice.mark(speeds.indexOf(k))
         heatChoice.mark(heats.indexOf(k))
-        modes.mark(if (fastest) 1 else 0)
+        modes.mark(if (fastest) 0 else 1)
+        drawn = Updater.refresh to Community.phones
         caption.text = if (k.heat) "How much speed is left after 20 minutes. The dark part of the bar is lost to heat."
-            else "Best score with a cool phone. 1,000 points = ${mark(k)}."
+            else "Best score with a cool phone${if (fastest) ", in its fastest power mode" else ""}. 1,000 points = ${mark(k)}."
         rows.removeAllViews()
         val end = barEnd((Phones.all + you).mapNotNull { k.speed(it, fastest)?.best ?: k.kept(it, fastest)?.peak }.maxOrNull() ?: 1000)
         rows.addView(row(you, end), wide(top = activity.dp(12)))
-        for ((by, phones) in Phones.all.groupBy { it.by }) {
-            rows.addView(activity.heading(by.title, 21f), wide(top = activity.dp(30)))
-            if (by == By.COMMUNITY) rows.addView(activity.words(15f, GREY, text = "Sent by other people and checked by VST. Grey: not confirmed yet. A score is confirmed when two people get about the same.").apply { setLineSpacing(0f, 1.2f) }, wide(top = activity.dp(4)))
+        fun group(title: String, about: String?, phones: List<Entry>, more: View? = null) {
+            rows.addView(activity.heading(title, 21f), wide(top = activity.dp(30)))
+            if (about != null) rows.addView(activity.words(15f, GREY, text = about).apply { setLineSpacing(0f, 1.2f) }, wide(top = activity.dp(4)))
+            if (more != null) rows.addView(more, wide(top = activity.dp(8)))
             for (e in ranked(phones, k, fastest)) rows.addView(row(e, end), wide(top = activity.dp(14)))
-            if (by == By.COMMUNITY) rows.addView(activity.words(16f, weight = 600, text = "Do you have one of these phones? Send your result!"), wide(top = activity.dp(20)))
         }
+        val (held, others) = Phones.all.partition { held(it, k, fastest) }
+        group(By.VST.title, null, others.filter { it.by == By.VST })
+        group(By.COMMUNITY.title, "Sent by other people and checked by VST.", others.filter { it.by == By.COMMUNITY }, refresh())
+        if (held.isNotEmpty()) group(HELD, "These phones gave VST Bench less than 80% of their top speed, even in their fastest mode. Their chips can do more, so they aren\u2019t ranked.", held)
+        if (Community.phones.isNotEmpty()) rows.addView(activity.words(16f, weight = 600, text = "Do you have one of these phones? Send your result!"), wide(top = activity.dp(20)))
         rows.addView(activity.words(15f, GREY, text = modeNote(you, k, fastest)).apply { setLineSpacing(0f, 1.2f) }, wide(top = activity.dp(24)))
+    }
+
+    /** The updater has a new list, or couldn't get one. */
+    fun changed() { if (drawn != null && drawn != Updater.refresh to Community.phones) pick(kind) }
+
+    /** How old the list of phones is, and the button to get it again. */
+    private fun refresh() = LinearLayout(activity).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        val time = Community.updated?.let { listTime(it, System.currentTimeMillis()) }
+        val old = if (time == null) "" else " This is still the list from $time."
+        addView(activity.words(14f, if (Updater.refresh == Updater.Refresh.NONE || Updater.refresh == Updater.Refresh.RUNNING) GREY else AMBER, text = when (Updater.refresh) {
+            Updater.Refresh.NO_INTERNET -> "No internet.$old"
+            Updater.Refresh.FAILED -> "Couldn\u2019t get the list.$old"
+            else -> if (time == null) "No list yet" else "List updated $time"
+        }), part().apply { marginEnd = dp(12) })
+        addView(LinearLayout(activity).apply {
+            val on = Updater.refresh != Updater.Refresh.RUNNING
+            gravity = Gravity.CENTER
+            setPadding(dp(16), 0, dp(16), 0)
+            background = touch(round(0, dp(22).toFloat(), dp(1), OUTLINE), dp(22).toFloat())
+            addView(activity.icon(R.drawable.ic_refresh, if (on) AMBER else GREY), LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(8) })
+            addView(activity.words(15f, if (on) AMBER else GREY, 600, if (on) "Refresh" else "Refreshing"))
+            asButton { Updater.refreshPhones() }
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(44)))
     }
 
     private fun row(e: Entry, end: Int): View {
         val speed = kind.speed(e, fastest)
         val kept = kind.kept(e, fastest)
         val value = speed?.let { n(it.best) } ?: kept?.let { k -> k.keeps?.let { "$it%" } ?: "Stopped" } ?: "–"
+        val held = heldPercent(e, kind, fastest)
         val about = when {
+            held != null && e.by != By.YOU -> "$held% of its top speed. ${speed!!.note}"
             speed != null -> speed.note + (speed.core?.takeIf { kind == Kind.ONE && e.by == By.COMMUNITY }?.let { ". Core at $it% of its speed" } ?: "")
             kept != null -> peakAndAfter(kept, ", ") + (kept.note?.let { ". $it" } ?: "")
             e.by != By.YOU || kind.hasAny(e) -> NOT_TESTED
@@ -247,7 +308,7 @@ class ComparePage(private val activity: Activity, private val two: () -> Unit, p
         val name = fastestName(e.brand).takeIf { fastest && kind.has(e, true) }
         return LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            val sure = confirmed(e, kind, fastest) != false
+            val sure = confirmed(e, kind, fastest) != false && (held == null || e.by == By.YOU)
             if (e.by == By.YOU) addView(activity.words(14f, AMBER, 500, By.YOU.title))
             if (e.by == By.COMMUNITY) { background = touch(null); contentDescription = null; asButton { phone(e) } }
             addView(LinearLayout(activity).apply {
@@ -269,6 +330,7 @@ class ComparePage(private val activity: Activity, private val two: () -> Unit, p
                 if (speed != null) show(speed.best, speed.best, end, !sure) else show(kept!!.peak, kept.after, end, !sure)
             }, wide(dp(16), top = dp(6), bottom = dp(6)))
             addView(activity.words(14f, GREY, text = about).apply { setLineSpacing(0f, 1.1f) })
+            if (held != null && e.by == By.YOU) addView(activity.words(14f, AMBER, 600, "$HELD: $held% of its top speed. Not ranked."))
             for (line in listOfNotNull(name) + kind.others(e, fastest)) addView(activity.words(14f, AMBER, text = line))
             e.unsure[kind]?.let { addView(activity.words(14f, GREY, text = it).apply { setLineSpacing(0f, 1.1f) }) }
         }
@@ -306,7 +368,7 @@ private fun big(fastest: Boolean) = "The big numbers are all from ${if (fastest)
 class VersusPage(private val activity: Activity, private val back: () -> Unit, private val choose: (List<String>, (Int) -> Unit) -> Unit) {
     private val body = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
     private var phones = listOf<Entry>()
-    private var fastest = false
+    private var fastest = true
     private var oldCpu = false
     private var left = 0
     private var right = 1
@@ -351,7 +413,7 @@ class VersusPage(private val activity: Activity, private val back: () -> Unit, p
             }, part().apply { marginStart = dp(8); marginEnd = dp(8) })
             addView(activity.iconButton(R.drawable.ic_share, "Share as text") { share(a, b) }, LinearLayout.LayoutParams(dp(48), dp(48)))
         }, wide(side = dp(14)))
-        body.addView(modeChoice(activity) { fastest = it; fill() }.apply { mark(if (fastest) 1 else 0) }.view, wide(side = dp(24), top = dp(12)))
+        body.addView(modeChoice(activity) { fastest = it; fill() }.apply { mark(if (fastest) 0 else 1) }.view, wide(side = dp(24), top = dp(12)))
         line(top = 20, first = null, cells = listOf(name(a) { change(true) }, name(b) { change(false) }), color = OUTLINE)
         for (k in Kind.entries) {
             val best = better(a, b, k, fastest)
@@ -398,6 +460,7 @@ class VersusPage(private val activity: Activity, private val back: () -> Unit, p
         })
         val about = speed?.note ?: kept?.let { h -> peakAndAfter(h, "\n") + (h.note?.let { "\n$it" } ?: "") } ?: if (e.by != By.YOU || k.hasAny(e)) NOT_TESTED else "No result yet"
         addView(activity.words(14f, GREY, text = about), wide(top = dp(4)))
+        heldPercent(e, k, fastest)?.let { addView(activity.words(14f, AMBER, text = "$HELD: $it% of its top speed"), wide(top = dp(4))) }
         for (line in k.others(e, fastest)) addView(activity.words(14f, GREY, text = line), wide(top = dp(4)))
     }
 
@@ -410,7 +473,7 @@ class VersusPage(private val activity: Activity, private val back: () -> Unit, p
     private fun share(a: Entry, b: Entry) {
         fun main(e: Entry, k: Kind) = k.speed(e, fastest)?.let { n(it.best) }
             ?: k.kept(e, fastest)?.let { h -> (h.keeps?.let { "$it% (" } ?: "Stopped (") + peakAndAfter(h, ", ") + ")" } ?: "not tested in this mode"
-        fun say(e: Entry, k: Kind) = main(e, k) + (if (confirmed(e, k, fastest) == false) " (not confirmed yet)" else "") + k.others(e, fastest).joinToString("") { " ($it)" }
+        fun say(e: Entry, k: Kind) = main(e, k) + (if (confirmed(e, k, fastest) == false) " (not confirmed yet)" else "") + (heldPercent(e, k, fastest)?.let { " (held back by the phone: $it% of its top speed)" } ?: "") + k.others(e, fastest).joinToString("") { " ($it)" }
         val text = (listOf("VST Bench: ${label(a)} / ${label(b)}") + Kind.entries.map { "${it.title}: ${say(a, it)} / ${say(b, it)}" } +
             listOf(if (fastest) "Fastest power mode: " + listOf(a, b).joinToString(" / ") { fastestName(it.brand) } + "." else "Normal power mode, unless it says another one.") + listOf(a, b).mapNotNull { e -> e.about?.let { "${e.name}: $it." } } + "1,000 points = ${mark(Kind.ALL)}.").joinToString("\n")
         activity.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))

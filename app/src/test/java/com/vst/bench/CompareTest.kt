@@ -117,6 +117,31 @@ class CompareTest {
         assertNull(firstWarning(JSONObject().put("samples", org.json.JSONArray(listOf(at(10, 0))))))
     }
 
+    @Test fun theOwnScoreSaysWhenItWasHeldBack() {
+        fun run(time: Long, one: Int, mhz: Int, battery: Double = 28.0) = cpu(time, one, 1000).mode(Mode.HIGH).put("phone", JSONObject("""{"brand":"motorola","max_mhz":[3600,5000],"battery_saver":false}"""))
+            .put("before", JSONObject().put("battery_c", battery).put("level", 80)).put("one_core_ran", org.json.JSONArray("""[{"cores":[{"core":1,"seen":9,"mhz":$mhz}]}]"""))
+        fun held(vararg runs: JSONObject) = heldPercent(own("Phone", runs.toList()), Kind.ONE, true)
+        assertEquals(71, held(run(1, 886, 3570)))
+        assertNull(held(run(1, 886, 3570), run(2, 1200, 4900))) // the best run counts
+        assertNull(held(run(1, 886, 3570, battery = 36.0))) // warm: maybe not the phone
+        assertEquals(71, heldPercent(own("Phone", listOf(run(1, 886, 3570), run(2, 1200, 4900)), run(1, 886, 3570)), Kind.ONE, true))
+        assertNull(heldPercent(own("Phone", listOf(run(1, 886, 3570))), Kind.ALL, true))
+    }
+
+    /** The Signature 27 with 1,089 next to the S25 Ultra's 1,006. */
+    @Test fun allCoresNextToTheS25Ultra() {
+        assertEquals("8% faster than the Samsung S25 Ultra", fasterThanMark(cpu(1, 886, 1089)))
+        for (same in listOf(804, 1006, 1020)) assertNull(fasterThanMark(cpu(1, 886, same)))
+        assertEquals("2% faster than the Samsung S25 Ultra", fasterThanMark(cpu(1, 886, 1030)))
+        assertNull(fasterThanMark(cpu(1, 886, 1089).also { it.remove("jobs") }))
+    }
+
+    @Test fun theListSaysItsAge() {
+        fun at(text: String) = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm").parse(text)!!.time
+        val now = at("2027-01-01 11:48")
+        assertEquals(listOf("today, 02:40", "yesterday, 23:59", "30 Dec, 08:05"), listOf("2027-01-01 02:40", "2026-12-31 23:59", "2026-12-30 08:05").map { listTime(at(it), now) })
+    }
+
     @Test fun aStoppedRunComesLastAndNeverWins() {
         val order = ranked(Phones.TESTED, Kind.GPU_HEAT, false)
         assertEquals("Pixel 10 Pro", order.first().name)

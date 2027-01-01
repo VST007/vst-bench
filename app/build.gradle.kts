@@ -11,10 +11,10 @@ android {
         applicationId = "com.vst.bench"
         minSdk = 33
         targetSdk = 36
-        versionCode = 27
+        versionCode = 29
         // The pretend update inside a test build, one version higher (-PtestUpdate, see android.yml). So the next version needs versionCode + 2.
         if (project.hasProperty("testUpdate")) versionCode = versionCode!! + 1
-        versionName = "0.9.10"
+        versionName = "0.9.11"
         manifestPlaceholders["label"] = "VST Bench"
         manifestPlaceholders["cleartext"] = "false"
         // Where a release looks for a newer version: a file on the newest published release (release.yml).
@@ -67,9 +67,10 @@ android {
             applicationIdSuffix = ".debug"
             manifestPlaceholders["label"] = "VST Bench Test"
             manifestPlaceholders["cleartext"] = "true" // only for the copy of the helper next to the emulated phone (ci/smoke.py)
-            // A test build only knows what android.yml puts inside it, so it only uses the internet to send a result.
+            // A test build only knows the pretend update that android.yml puts inside it.
             buildConfigField("String", "UPDATE_URL", "\"asset:update/app.json\"")
-            buildConfigField("String", "PHONES_URL", "\"asset:update/phones.json\"")
+            // The list of phones is the real one, unless there are example phones inside. Reading it changes nothing.
+            if (file("src/debug/assets/update/phones.json").exists()) buildConfigField("String", "PHONES_URL", "\"asset:update/phones.json\"")
             // The helper checks everything as always, but never makes a result from a test build public.
             buildConfigField("String", "SEND_URL", "\"${property("helper")}/test\"")
             if (project.hasProperty("testUpdate")) versionNameSuffix = "-updated"

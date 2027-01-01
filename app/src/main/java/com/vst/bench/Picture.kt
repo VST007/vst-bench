@@ -107,6 +107,7 @@ class Picture(private val context: Context) {
             fill.color = TEXT
             canvas.drawRect(W * 1000f / end - 1, y + 38, W * 1000f / end + 1, y + 78, fill)
         }
+        heldByPhone(r)?.let { write("$HELD: $it% of its top speed", SIDE, 336f, 16f, AMBER, 600) }
     }
 
     private fun scene() {

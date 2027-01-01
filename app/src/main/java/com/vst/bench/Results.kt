@@ -111,7 +111,7 @@ class ResultPage(
     private val activity: Activity, private val back: () -> Unit, private val share: (JSONObject) -> Unit,
     private val askMode: (JSONObject) -> Unit, private val settings: () -> Unit, private val delete: (JSONObject) -> Unit, private val compare: (JSONObject) -> Unit,
     private val send: (JSONObject) -> Unit, private val picture: (JSONObject) -> Unit,
-    private val again: () -> Unit, private val all: () -> List<JSONObject>, private val web: (String) -> Unit,
+    private val again: () -> Unit, private val why: () -> Unit, private val all: () -> List<JSONObject>, private val web: (String) -> Unit,
 ) {
     private val side = dp(24)
     private val body = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
@@ -262,7 +262,7 @@ class ResultPage(
 
     /** Above the scores of a CPU test: that a core was held back and what to check, and after such a run, how the next one went. */
     private fun speedPanel(r: JSONObject) {
-        val slow = slow(r)
+        val slow = slow(r)?.takeIf { !it.byPhone } // that one has its label under the score
         val change = slowBefore(r, all())?.let { difference(it, r) }
         val light = slow == null && mode(r) == Mode.LIGHT
         if (slow == null && change == null && !light) return
@@ -302,24 +302,42 @@ class ResultPage(
         body.addView(panel, wide(side = dp(16), bottom = dp(26)))
     }
 
+    /** The phone itself held back the one-core score: what that means, and why. */
+    private fun held(slow: Slow) = add(LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        background = round(CARD, dp(16).toFloat())
+        setPadding(dp(16), dp(16), dp(16), dp(4))
+        addView(activity.words(16f, AMBER, 600, HELD))
+        addView(activity.words(15f, text = slow.about).apply { setLineSpacing(0f, 1.2f) }, wide(top = dp(4)))
+        addView(activity.words(15f, AMBER, 600, "Why?").apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minHeight = dp(48)
+            background = touch(null)
+            asButton(why)
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+    }, top = 4).also { add(View(activity), height = dp(12)) }
+
     private fun cpu(r: JSONObject) {
         val one = r.getInt("one_core")
         val all = r.getInt("all_cores")
         val end = barEnd(maxOf(one, all))
         speedPanel(r)
-        fun score(label: String, score: Int, about: String) {
+        fun score(label: String, score: Int, about: String, under: () -> Unit = {}) {
             add(activity.heading(label, 22f, 500))
             add(BigText(activity, 100, 700).apply { show(n(score)) }, top = 8)
             body.addView(ScoreBar(activity).apply { show(score, end) }, wide(dp(36), top = dp(4), bottom = dp(10)))
+            under()
             add(note(about))
         }
-        score("One core", one, "One job at a time. Matters for opening apps and scrolling.")
+        val held = slow(r)?.takeIf { it.byPhone }
+        score("One core", one, "One job at a time. Matters for opening apps and scrolling.") { if (held != null) held(held) }
         ranOn(r)?.split("\n")?.let { lines ->
             add(activity.words(16f, weight = 600, text = lines.joinToString("\n")).apply { setLineSpacing(0f, 1.2f) }, top = 6)
         }
         gap(28)
         val cores = r.optJSONObject("phone")?.optInt("cores") ?: 0
         score("All cores", all, "All ${if (cores > 0) "$cores " else ""}cores together. Matters for heavy work, such as exporting a video.")
+        if (held != null) add(note(fasterThanMark(r) ?: "Ranked as always"), top = 4)
         gap(16)
         row("White line", "1,000 = ${markOf(r)}")
         old(r)

@@ -3,7 +3,7 @@
 import json, os, re, subprocess, sys, time
 
 PKG = "com.vst.bench.debug" # test builds are a separate app
-PARTS = (os.environ.get("PARTS") or "all").split() # new, update, tests, saved. A small change only needs its own part
+PARTS = (os.environ.get("PARTS") or "all").split() # new, send, update, tests, saved. A small change only needs its own part
 
 
 def wanted(name): return "all" in PARTS or name in PARTS
@@ -60,13 +60,13 @@ def screen():
     return sh("cat /sdcard/ui.xml", False)
 
 
-def tap(label, exact=False, kind="(?:text|content-desc)"):
+def tap(label, exact=False, kind="(?:text|content-desc)", anywhere=False):
     """Taps the last text or icon whose words start with this: the bottom bar and the warning come after the page. Scrolls if it isn't there."""
     w, h = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1])
     tries = [0]
 
     def go():
-        found = re.findall(r'<node[^>]* %s="%s%s"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"' % (kind, re.escape(label), "" if exact else '[^"]*'), screen())
+        found = re.findall(r'<node[^>]* %s="%s%s%s"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"' % (kind, '[^"]*' if anywhere else "", re.escape(label), "" if exact else '[^"]*'), screen())
         if not found:
             down = tries[0] % 6 < 3
             tries[0] += 1
@@ -107,6 +107,9 @@ def start(label):
     """The emulated phone always gives a heat reading of 0.90, so the app warns before every test."""
     tab("Tests")
     tap(label)
+    if "heat test" in label: # has its page before the start
+        wait("the page before a heat test", lambda: "Ready for a fair heat test?" in screen(), 20)
+        return tap("Start", exact=True)
     wait("warns about the heat reading", lambda: "Heat reading 0.90" in screen(), 20)
     tap("Start anyway")
 
@@ -114,8 +117,12 @@ def start(label):
 SEND_URL = "http://helper.invalid/test" # where the app sends a result: never the real helper
 
 
+PHONES = "asset:none" # where the list of phones comes from: never the real one
+EXTRA = ""
+
+
 def open_app():
-    sh(f"am start -W -n {PKG}/com.vst.bench.MainActivity --ei job_ms 500 --ei heat_seconds 40 --ei sample_ms 2000 --ei gpu_seconds 30 --ei gpu_width 320 --es send_url {SEND_URL}")
+    sh(f"am start -W -n {PKG}/com.vst.bench.MainActivity --ei job_ms 500 --ei heat_seconds 40 --ei sample_ms 2000 --ei gpu_seconds 30 --ei gpu_width 320 --es send_url {SEND_URL} --es phones_url {PHONES} {EXTRA}")
 
 
 def to_bottom():
@@ -222,6 +229,8 @@ def look(name, label, *parts):
 
 def fresh(apk=APK):
     """The app as on a new phone. Every part starts here, so each can run alone."""
+    global PHONES, EXTRA
+    PHONES, EXTRA = "asset:update/phones.json" if apk == UPDATER else "asset:none", ""
     sh(f"am force-stop {PKG}")
     adb("install", "-r", "-d", apk)
     sh(f"pm clear {PKG}")
@@ -256,7 +265,206 @@ def share_picture(name, tap_first):
     time.sleep(1)
 
 
-# ---- New in 0.9.10: phones from the community, a slow result and the run after it, and sending without a GitHub account ----
+# ---- New in 0.9.11: the speed check, the page before a heat test, the group "Held back by the phone", and Refresh ----
+ran = lambda mhz, core: [{"job": "Math", "cores": [{"core": core, "seen": 100, "mhz": mhz}]}]
+
+
+def rebuild():
+    """Android builds the screen again, here for another language."""
+    created = lambda: len(re.findall("wm_on_create_called", adb("logcat", "-d", "-b", "events", check=False)))
+    times = created()
+    now = "de" if "[de]" not in sh(f"cmd locale get-app-locales {PKG}", False) else "''"
+    sh(f"cmd locale set-app-locales {PKG} --locales {now}")
+    wait("the screen was built again", lambda: created() > times, 30)
+
+
+def cpu_test(mhz):
+    """Taps the CPU test. The emulated phone hides its speeds, so these are made up: one for every check."""
+    global EXTRA
+    EXTRA = f"--es check_mhz {mhz}"
+    open_app()
+    start("CPU test")
+
+
+if wanted("new"):
+    fresh(UPDATER)
+    real_size()
+    # The Motorola Signature 27 from GitHub.
+    signature = {"test": "cpu", "app": "0.9.11", "jobs": 2, "reference": "S25 Ultra, version 2", "ended": "complete", "one_core_rates": [1] * 4, "all_cores_rates": [1] * 4, "time": 1767120000000, "power_mode": "high", "one_core": 886, "all_cores": 1089,
+                 "phone": {"brand": "motorola", "model": "motorola signature 27", "battery_saver": False, "cores": 8, "max_mhz": [3600] * 6 + [5000] * 2}, "one_core_ran": ran(3570, 7),
+                 "before": {"level": 80, "battery_c": 28.0, "thermal_status": 0}, "after_test": {"battery_c": 31.0, "thermal_status": 0}}
+    put((signature,))
+    wait("the update shows by itself", lambda: 'text="Later"' in screen(), 60)
+    time.sleep(3)
+    tap("Later", exact=True)
+
+    # The speed check: held back, to the settings and back, still held back.
+    cpu_test("2400/5000,3570/5000,3570/5000")
+    wait("the phone is held back", lambda: "Your phone is holding back VST Bench" in screen(), 30)
+    picture("p1-held")
+    has("what helps", screen(), '"48%"', "2.4 of 5.0 GHz", "For the full score", "fastest power mode, often in Battery", "game app, if it has one", "Test anyway", "checks again when you come back", "Cancel")
+    if "Phone info" in screen(): fail("the bottom bar shows on the speed check")
+    tap("Open Battery settings", exact=True)
+    wait("the settings open", lambda: "com.android.settings" in sh("dumpsys activity activities | grep -i resumed", False), 20)
+    open_app()
+    wait("it checks again by itself", lambda: "Faster, but still held back" in screen(), 30)
+    picture("p2-still")
+    has("still held back", screen(), '"71%"', "3.6 of 5.0 GHz", "It was 48% before. This may be all", "All cores and GPU count as always", "Start the test", "Check again")
+    tap("Check again", exact=True)
+    wait("checked once more", lambda: '"71%"' in screen() and "Start the test" in screen(), 30)
+    sh("input keyevent 4")
+    wait("back closes the check", lambda: "Phone info" in screen() and "Start the test" not in screen(), 20)
+    if len(rows()) != 1: fail("a check was saved, or Back started a test")
+    # Full speed the second time: the test starts by itself. In between Android builds the screen again.
+    cpu_test("2450/4551,4250/4551")
+    wait("54%", lambda: '"54%"' in screen(), 30)
+    rebuild()
+    wait("full speed, or already in the test", lambda: "Full speed" in screen() or "One job at a time" in screen() or len(rows()) > 1, 40)
+    picture("p3-full")
+    if finish("the test started by itself", 1)["ended"] != "complete": fail("no result after the check")
+    cpu_test("4250/4551")
+    finish("a fast phone starts right away", 2)
+    cpu_test("2450/4551")
+    wait("held back again", lambda: "Test anyway" in screen(), 30)
+    tap("Test anyway", exact=True)
+    finish("Test anyway", 3)
+    EXTRA = ""
+
+    # Before a heat test.
+    open_app()
+    tab("Tests")
+    tap("GPU heat test")
+    wait("the page before a GPU heat test", lambda: "GPU heat test, 20 min" in screen() and "Ready for a fair heat test?" in screen(), 20)
+    tap("Cancel", exact=True)
+    tap("CPU heat test")
+    wait("the page before a heat test", lambda: "CPU heat test, 20 min" in screen(), 20)
+    picture("p4-ready")
+    has("what it asks", screen(), "The case is off", "A case keeps the heat in", "It lies flat on a table", "Not in your hand, on a bed or in the sun", "Battery temperature", 'text="25 \u00b0C"', "You can start anyway", "Heat reading 0.90")
+    if "Unplug" in screen(): fail("it says unplug without a charger")
+    sh("dumpsys battery set ac 1")
+    wait("says unplug", lambda: "Unplug your phone" in screen(), 20)
+    picture("p4-charging")
+    sh("dumpsys battery unplug")
+    wait("unplug goes away by itself", lambda: "Unplug your phone" not in screen(), 20)
+    sh("dumpsys battery set temp 160")
+    wait("says that it is very cold", lambda: (lambda p: "Your phone is very cold" in p and "It can score higher than usual." in p and "16 \u00b0C, cold" in p)(everything(swipes=2)), 60)
+    picture("p4-cold")
+    sh("dumpsys battery set temp 250")
+    wait("the note goes away", lambda: "very cold" not in screen(), 20)
+    tap("The case is off", exact=True)
+    time.sleep(1)
+    rebuild()
+    wait("the page stays", lambda: "Ready for a fair heat test?" in screen(), 30)
+    time.sleep(3)
+    picture("p4-one-tick")
+    tap("Start", exact=True)
+    r = finish("a heat test with one tick", 4)
+    if (r["ready_case_off"], r["ready_table"], r.get("case"), r.get("place")) != (True, False, "off", None): fail("the answers weren't saved right")
+    # A full one of 20 minutes, made up, with the answers as the app saves them.
+    done = {**heatnew, "app": "0.9.11", "ready_case_off": True, "ready_table": True, "case": "off", "place": "table", "before": {"level": 80, "battery_c": 25.0, "charging": False}}
+    put((signature, done, {**done, "time": done["time"] + 1000, "ready_table": False, "run_name": "In the hand"}))
+    tab("Results")
+    tap("CPU heat test 20 min") # the last one in the list is the oldest, the one with both ticks
+    wait("a heat result", on_result, 20)
+    to_bottom()
+    tap("Send my result", exact=True)
+    wait("it doesn't ask twice", lambda: "It will be public" in screen(), 20)
+    has("the answers are filled in", everything(swipes=8), '"On a table"', 'text="Case"')
+    sh("input keyevent 4")
+    time.sleep(1)
+    sh("input keyevent 4")
+    wait("back on the list", on_list, 20)
+    to_top()
+    tap("In the hand", anywhere=True)
+    wait("the one without a table", on_result, 20)
+    page = everything("p5-only-for-you", 8)
+    has("why it can't be sent", page, "This result is only for you.", "Share a picture")
+    if 'text="Send my result"' in page: fail("a heat test without both ticks can be sent")
+    sh("input keyevent 4")
+    wait("back on the list", on_list, 20)
+
+    # A result that the phone held back.
+    to_top()
+    tap("1,089", exact=True)
+    wait("the Signature 27", on_result, 20)
+    picture("p6-label")
+    page = everything("p6-label", 6)
+    has("the label", page, '"886"', "Held back by the phone", "Even in its fastest mode, your phone gave VST Bench only 3.6 of 5.0 GHz, 71% of its top speed", "ranked.", "8% faster than the Samsung S25 Ultra", '"1,089"')
+    if "Test again" in page or "What to check" in page: fail("it still blames something else")
+    tap("Why?", exact=True)
+    wait("why", lambda: "Why is it held back?" in screen(), 20)
+    picture("p7-why")
+    has("the reason", screen(), "Nothing is wrong with your phone", "save battery and keep the phone cool", "well-known benchmark apps", "under its own name")
+    tap("Got it", exact=True)
+    wait("the panel closes", lambda: "Got it" not in screen(), 20)
+    to_bottom()
+    share_picture("p8-picture-held", ["Share a picture"])
+    sh("input keyevent 4")
+    wait("back on the list", on_list, 20)
+
+    # Compare opens on the fastest mode, with its own group.
+    tab("Compare")
+    tap("One core", exact=True)
+    time.sleep(1)
+    picture("p9-compare")
+    page = everything("p9-compare", 12)
+    numbers("one core, fastest first", page, "in its fastest power mode", "Held back by the phone: 71% of its top speed. Not ranked.", "List updated today, ", "Refresh", '"1,044"', "These phones gave VST Bench less than 80%", "71% of its top speed. 1 person, not confirmed yet", "75% of its top speed. 1 person, not confirmed yet", '"704"', "Normal mode: 550, core at 59%. 1 person")
+    order = [page.rindex(f'text="{x}"') for x in ("From the community", "POCO F9 Ultra", "Motorola Signature 27", "Motorola Signature")]
+    if order != sorted(order): fail(f"the wrong order: {order}")
+    to_bottom()
+    picture("p9-compare-end")
+    tap("Motorola Signature", exact=True)
+    wait("the held back phone opens", lambda: "High performance" in screen() and "2.8 of 3.8 GHz (75%)" in everything(swipes=3), 40)
+    has("its note", everything(swipes=3), "The one-core score isn")
+    sh("input keyevent 4")
+    time.sleep(1)
+    to_top()
+    to_top()
+    tap("All cores", exact=True)
+    time.sleep(1)
+    if "These phones gave" in everything(swipes=12): fail("the group shows for all cores")
+    to_top()
+    tap("One core", exact=True)
+    tap("Normal power mode")
+    time.sleep(1)
+    page = everything(swipes=12)
+    if "These phones gave" in page or '"550"' not in page: fail("the normal list changed")
+    to_top()
+    tap("Fastest power mode")
+    tap("Two phones")
+    wait("two phones start with the fastest mode", lambda: "Tap a name" in screen() and "Held back by the phone: 71%" in screen(), 20)
+    picture("p10-two")
+    sh("input keyevent 4")
+    time.sleep(1)
+
+    # Refresh: a newer list, then none.
+    os.makedirs("out/list", exist_ok=True)
+    newer = json.load(open("ci/example_phones.json"))
+    newer["phones"].append({"name": "Brand new phone", "maker": "x", "model": "x", "high": {"one": {"best": 999, "low": 999, "people": 1}}})
+    newer["steps"] = {"google": ["Do what the list says."]}
+    json.dump(newer, open("out/list/phones.json", "w"))
+    server = subprocess.Popen([sys.executable, "-m", "http.server", "8788", "--directory", "out/list"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    PHONES = "http://10.0.2.2:8788/phones.json"
+    open_app()
+    if "Brand new phone" in everything(swipes=12): fail("the new list came without a tap")
+    tap("Refresh", exact=True)
+    wait("the newer list", lambda: "Brand new phone" in everything(swipes=12), 60)
+    server.terminate()
+    PHONES = "http://helper.invalid/phones.json"
+    open_app()
+    tap("Refresh", exact=True)
+    wait("says that there is no internet", lambda: "No internet. This is still the list from today, " in everything(swipes=6), 60)
+    if "Brand new phone" not in everything(swipes=12): fail("the old list is gone")
+    to_top()
+    tap("Tests", exact=True)
+    cpu_test("2450/4551")
+    wait("the steps from the list", lambda: "Do what the list says." in screen(), 30)
+    picture("p11-steps")
+    tap("Cancel", exact=True)
+    EXTRA = ""
+    print("ok: the new parts of 0.9.11")
+
+# ---- From 0.9.10: phones from the community, a slow result and the run after it, and sending without a GitHub account ----
 HELPER = "http://10.0.2.2:8787" # this computer, as the emulated phone sees it: the real code of the helper with a pretend GitHub
 
 
@@ -266,14 +474,13 @@ def send_to(path):
     open_app()
 
 
-if wanted("new"):
+if wanted("send"):
     helper = subprocess.Popen(["node", "ci/helper_test.mjs", "--serve"], stdout=open("out/helper.txt", "w"), stderr=subprocess.STDOUT)
     fresh(UPDATER)
     real_size()
     # The Galaxy S25 and A24 that people sent on 30 and 31 Dec 2026.
     samsung = {"test": "cpu", "app": "0.9.10", "jobs": 2, "reference": "S25 Ultra, version 2", "ended": "complete", "one_core_rates": [1] * 4, "all_cores_rates": [1] * 4}
     s25 = {"brand": "samsung", "model": "SM-S931B", "android": "17", "build": "BP4A.1.S931B", "patch": "2026-12-01", "chip": "QTI SM8750", "battery_saver": False, "cores": 8, "max_mhz": [3530] * 6 + [4470] * 2}
-    ran = lambda mhz, core: [{"job": "Math", "cores": [{"core": core, "seen": 100, "mhz": mhz}]}]
     light = {**samsung, "time": 1767120000000, "power_mode": "light", "one_core": 824, "all_cores": 938, "phone": s25, "one_core_ran": ran(3530, 7), "before": {"level": 51, "battery_c": 30.0, "thermal_status": 0}, "after_test": {"battery_c": 31.0, "thermal_status": 0}}
     standard = {**light, "time": 1767120360000, "power_mode": "normal", "one_core": 975, "all_cores": 946, "one_core_ran": ran(4470, 7), "before": {"level": 49, "battery_c": 32.4, "thermal_status": 1}}
     a24 = {**samsung, "time": 1767160000000, "power_mode": "light", "one_core": 130, "all_cores": 54, "phone": {**s25, "model": "SM-A245F", "max_mhz": [2000] * 6 + [2200] * 2}, "one_core_ran": ran(900, 7), "before": {"level": 55, "battery_c": 36.1, "thermal_status": 0}}
@@ -284,9 +491,11 @@ if wanted("new"):
     tab("Compare")
     tap("One core", exact=True)
     time.sleep(1)
-    page = everything("m1-community", 10)
+    tap("Normal power mode")
+    time.sleep(1)
+    page = everything("m1-community", 12)
     numbers("the community, normal", page, "Samsung S25", "1 person, not confirmed yet. Core at 100% of its speed", "Light mode: 824, core at 79%. 1 person", "Samsung A24", "Light mode: 130, core at 41%. 1 person",
-            "POCO F9 Ultra", "High performance mode: 1,044, core at 98%. 1 person", "Example phone", "2 people, 800 to 815", "Grey: not confirmed yet", "Do you have one of these phones? Send your result!")
+            "POCO F9 Ultra", "High performance mode: 1,044, core at 98%. 1 person", "Example phone", "2 people, 800 to 815", "Sent by other people and checked by VST.", "List updated today, ", "Do you have one of these phones? Send your result!")
     to_bottom()
     picture("m1-community-end")
     tap("Samsung A24", exact=True)
@@ -305,7 +514,7 @@ if wanted("new"):
     to_top()
     tap("Fastest power mode")
     time.sleep(1)
-    page = everything("m1-community-fastest", 10)
+    page = everything("m1-community-fastest", 12)
     numbers("the community, fastest", page, '"1,044"', '"975"', "Ultimate mode", "Light mode: 824, core at 79%. 1 person", "Light mode: 130, core at 41%. 1 person")
     if page.index('"POCO F9 Ultra"') > page.index('"Samsung S25"'): fail("the faster phone isn't first")
     to_top()
@@ -436,7 +645,7 @@ if wanted("new"):
     wait("phone info isn't a result", lambda: "This has no scores. To send a score, open it in Results." in screen(), 20)
     tap("Cancel", exact=True)
     helper.terminate()
-    print("ok: the new parts of 0.9.10")
+    print("ok: the community and sending")
 
 # ---- The About page, sharing a picture, and sending a result ----
 if wanted("saved"):
@@ -623,7 +832,7 @@ if wanted("update"):
     # A test APK has a pretend update inside. Its panel opens by itself, once.
     wait("the update shows by itself", lambda: re.search(r"Version [\d.]+-updated is here", screen()), 60)
     picture("0-update")
-    if "Send your result" not in screen() or "Your results stay" not in screen(): fail("the update doesn't say what is new")
+    if "Is your phone holding back?" not in screen() or "Your results stay" not in screen(): fail("the update doesn't say what is new")
     # Android builds the screen again, here for another language. The panel must stay.
     created = lambda: len(re.findall("wm_on_create_called", adb("logcat", "-d", "-b", "events", check=False)))
     for language in ("de", "''"):
@@ -647,8 +856,9 @@ if wanted("update"):
     # The example phone came with the same check.
     tab("Compare")
     tap("One core", exact=True)
-    wait("the example phone from the community", lambda: "Example phone" in everything(swipes=8), 60)
-    has("community phones stay apart", everything(swipes=8), "Tested by VST", "From the community", "Sent by other people and checked by VST.", '"815"', "2 people, 800 to 815")
+    tap("Normal power mode")
+    wait("the example phone from the community", lambda: "Example phone" in everything(swipes=12), 60)
+    has("community phones stay apart", everything(swipes=12), "Tested by VST", "From the community", "Sent by other people and checked by VST.", '"815"', "2 people, 800 to 815")
     to_bottom()
     picture("0-community")
 
@@ -756,7 +966,7 @@ if wanted("tests"):
     if "Stopped after" not in screen() or "speed kept" in screen() or "No result" not in everything(): fail("a stopped run got a score")
     tab("Tests")
     tap("CPU heat test")
-    wait("warns about a warm phone", lambda: "Battery 51.0 °C." in screen(), 20)
+    wait("warns about a warm phone", lambda: "Battery 51.0 °C." in everything(swipes=2), 60)
     picture("5-warning")
     tap("Cancel")
     if len(rows()) != 5: fail("Cancel started a test")
@@ -764,9 +974,9 @@ if wanted("tests"):
     sh("cmd thermalservice override-status 5")
     tab("Tests")
     tap("CPU heat test")
-    wait("warns about a heat warning", lambda: "The phone is still warm" in screen(), 20)
+    wait("warns about a heat warning", lambda: "The phone is still warm" in everything(swipes=2), 60)
     picture("5b-heat-warning")
-    tap("Start anyway")
+    tap("Start", exact=True)
     r = finish("stops at an emergency warning", 5, 20)
     if "emergency warning" not in r["ended"]: fail(f"wrong reason at an emergency warning: {r['ended']}")
     sh("cmd thermalservice reset")
@@ -903,6 +1113,8 @@ if wanted("saved"):
     wait("back to results", on_list, 20)
     if "After update" not in everything(): fail("the list doesn't show the name")
     tab("Compare")
+    if "Every phone in its fastest power mode" not in everything(swipes=12): fail("Compare doesn't open on the fastest mode")
+    tap("Normal power mode")
     tap("GPU", exact=True, kind="content-desc") # two tabs have the text GPU
     time.sleep(1)
     picture("e4-compare-modes")
@@ -1071,7 +1283,12 @@ if wanted("saved"):
     sh("dumpsys battery set ac 1; dumpsys battery set level 40; dumpsys battery set temp 340")
     tab("Tests")
     tap("CPU heat test")
-    wait("all warnings", lambda: "The phone is charging" in screen() and "under 50%" in screen() and "still warm" in screen(), 20)
+    wait("all warnings", lambda: "Unplug your phone" in screen() and "under 50%" in screen() and "still warm" in screen() and "34 \u00b0C, warm" in screen(), 20)
+    if "The phone is charging" in screen(): fail("charging is said twice")
+    picture("9-warning-heat")
+    tap("Cancel", exact=True)
+    tap("CPU test")
+    wait("all warnings before a CPU test", lambda: "The phone is charging" in screen() and "under 50%" in screen() and "still warm" in screen(), 20)
     picture("9-warning")
     tap("Cancel")
     print("ok: old 0.5 and 0.3 results are judged again")

@@ -10,6 +10,8 @@ object Native {
     external fun coreSpeeds(): IntArray
     /** Where the last one-core job ran, three numbers for every core: core, how often it was seen there, MHz (0: not known). Empty: hidden. */
     external fun ranOn(): IntArray
+    /** About a second of one core at work, without a score: what ranOn gives, without the first [skip] ms. Up to [most] ms when it wasn't on one of the [fast] cores yet. */
+    external fun check(millis: Int, skip: Int, fast: IntArray, most: Int): IntArray
     external fun cancel(cancel: Boolean)
 
     /** Builds the scene. Returns what went wrong, or nothing. All gpu calls but gpuPreview belong on one thread. */
