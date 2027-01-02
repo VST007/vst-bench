@@ -1,6 +1,11 @@
 # VST Bench
 
-[![Downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FVST007%2Fvst-bench%2Fbadge%2Fdownloads.json)](https://github.com/VST007/vst-bench/releases) [![Release](https://img.shields.io/github/v/release/VST007/vst-bench)](https://github.com/VST007/vst-bench/releases/latest)
+<p>
+<a href="https://github.com/VST007/vst-bench/releases/latest"><img align="middle" src="https://img.shields.io/github/v/release/VST007/vst-bench?style=for-the-badge&label=Download&color=F2B84B" alt="Download the latest version"></a>
+<a href="https://youtu.be/estShOka694"><img align="middle" src="https://img.shields.io/badge/Watch_on-YouTube-FF3B3B?style=for-the-badge&logo=youtube&logoColor=white" alt="Watch the video on YouTube"></a>
+<a href="https://github.com/VST007/vst-bench/releases"><img align="middle" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FVST007%2Fvst-bench%2Fbadge%2Fdownloads.json" alt="Downloads"></a>
+<a href="https://github.com/VST007/vst-bench-phones/issues/new?template=problem.yml"><img align="middle" src="https://img.shields.io/badge/report_a-problem-6B717C" alt="Report a problem"></a>
+</p>
 
 A free, open-source Android benchmark from the VelianSpeaksTech channel. It shows how fast your phone is, and how much of that speed is left when it gets hot.
 
